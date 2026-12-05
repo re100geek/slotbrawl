@@ -60,7 +60,13 @@ curl -s "https://apis.roblox.com/assets/v1/assets/$ROBLOX_PLACE_ID" -H "x-api-ke
    - 6초 뒤 `ROUND 1` 배너 → 60초 라운드 → `FLOOR OPENING` 5초 → 하위 2명 탈락
 4. 버튼을 눌러 타격·가드·대시, 게이지가 차면 SPIN.
 
-## 5. 함정 (기존 프로젝트에서 실측)
+## 5. 퍼블리시 이력
+
+| 시각(UTC) | 리비전 | 내용 | 결과 |
+| --- | --- | --- | --- |
+| 2026-12-05 12:07 | **3** | M0+M1 프로토타입 최초 퍼블리시: 회색 박스 아레나 · 3연타/가드/대시 · 코인 · 라운드 정산 · 봇 7명 · 스핀 팝(3릴 6심볼·잭팟·리롤) · 필드 이벤트 · 모바일 HUD. `build/slotbrawl.rbxl`(스크립트 17개 바이트 대조 통과), 서버 시뮬 96검사 / HUD 31검사 통과 | `versionNumber` 3, `revisionId` 3, **moderationState=Approved · isPublished=true · state=Active** |
+
+## 6. 함정 (기존 프로젝트에서 실측)
 
 - **XML(.rbxlx) 업로드는 거부된다** (`DataLoss: Place Content Corrupted`). 반드시 바이너리 `.rbxl`.
 - 업로드는 비동기다. 응답의 `versionNumber`를 확인하기 전에 같은 파일을 다시 올리지 않는다.

@@ -105,7 +105,7 @@ local arena = workspace:FindFirstChild("SLOTBRAWL_Arena")
 check("A1 아레나 폴더 생성", arena ~= nil)
 check("A2 바닥 파트", arena and arena:FindFirstChild("Floor") ~= nil)
 check("A3 코인 머신", arena and arena:FindFirstChild("CoinMachine") ~= nil)
-check("A4 스폰 위치", arena and arena:FindFirstChild("SpawnLocation") ~= nil)
+check("A4 스폰 위치", workspace:FindFirstChild("SpawnLocation") ~= nil)
 local padCount = 0
 if arena then
 	local children = arena:GetChildren()

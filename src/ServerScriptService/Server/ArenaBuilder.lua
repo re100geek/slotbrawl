@@ -220,7 +220,7 @@ function ArenaBuilder.build()
 	spawn.Duration = 0
 	spawn.Size = Vector3.new(6, 0.4, 6)
 	spawn.CFrame = CFrame.new(ArenaBuilder.padPosition(1))
-	spawn.Parent = ensureRoot()
+	spawn.Parent = workspace
 
 	local lighting = game:GetService("Lighting")
 	local ok = pcall(function()
