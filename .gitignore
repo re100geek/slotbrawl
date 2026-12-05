@@ -1,0 +1,19 @@
+# credentials
+.env
+.env.*
+
+# Roblox / Rojo build output
+build/*.rbxl
+build/*.rbxlx
+build/asset-status.json
+build/publish-*.json
+build/last-op.*
+
+# tooling
+tools/bin/rojo
+tools/bin/rojo.zip
+__pycache__/
+*.pyc
+
+# editor / OS
+.DS_Store
