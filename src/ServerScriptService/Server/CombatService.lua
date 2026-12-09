@@ -2,7 +2,7 @@
 	SLOTBRAWL · 서버 권위 전투 (기획안 4장)
 
 	공격(3연타·마지막 넉백) / 가드(퍼펙트 가드) / 대시(짧은 무적).
-	코인 유실은 Roster.stealAmount, 지급은 Roster.gain 으로만 처리한다.
+	타격으로 움직이는 코인은 Roster.stealAmount 로 정하고 Roster.transfer 로만 옮긴다(제로섬).
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,7 +10,6 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
 local Roster = require(script.Parent:WaitForChild("Roster"))
-local CoinService = require(script.Parent:WaitForChild("CoinService"))
 local SpinService = require(script.Parent:WaitForChild("SpinService"))
 local Net = require(script.Parent:WaitForChild("Net"))
 
@@ -142,7 +141,18 @@ function CombatService.applyHit(attacker, victim, isFinal)
 		if perfect then
 			attacker.stunUntil = now + Config.Combat.StunTime
 			attacker.attackReadyAt = now + Config.Combat.StunTime
-			Roster.gain(victim, Config.Combat.PerfectGuardCoins, "perfect_guard")
+			-- 공격자 코인에서 먼저 이전하고, 모자란 만큼만 보전한다(공격자 0코인 예외).
+			local moved = Roster.transfer(
+				attacker,
+				victim,
+				math.min(attacker.coin, Config.Combat.PerfectGuardCoins),
+				"perfect_guard"
+			)
+			local shortfall = Config.Combat.PerfectGuardCoins - moved
+			if shortfall > 0 then
+				Roster.gain(victim, shortfall, "perfect_guard")
+			end
+			victim.perfectGuards = (victim.perfectGuards or 0) + 1
 			SpinService.charge(victim, Config.Spin.Charge.perfectGuard)
 			SpinService.grantToken(victim, "perfect_guard")
 			Net.fireAll("Fx", {
@@ -167,17 +177,9 @@ function CombatService.applyHit(attacker, victim, isFinal)
 	local isLeader = victim.rank == 1
 	local victimStats = Roster.effective(victim)
 	local protect = math.min(1, victimStats.guardLoss)
-	local amount = Roster.stealAmount(victim, isLeader, protect)
-	if amount > 0 then
-		victim.coin = math.max(0, victim.coin - amount)
-		Roster.gain(attacker, amount, "steal")
-		if stats.burn > 0 then
-			local burn = math.min(victim.coin, stats.burn)
-			victim.coin = victim.coin - burn
-			Roster.gain(attacker, burn, "burn")
-			amount = amount + burn
-		end
-		CoinService.drop(pos, math.min(2, amount))
+	local amount = Roster.transfer(victim, attacker, Roster.stealAmount(victim, isLeader, protect), "steal")
+	if amount > 0 and stats.burn > 0 then
+		amount = amount + Roster.transfer(victim, attacker, stats.burn, "burn")
 	end
 
 	SpinService.charge(attacker, Config.Spin.Charge.hit)

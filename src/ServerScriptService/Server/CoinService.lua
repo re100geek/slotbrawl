@@ -1,8 +1,8 @@
 --[[
 	SLOTBRAWL · 코인 (기획안 3장)
 
-	필드 코인 생성·줍기·중앙 머신 점령 보너스·피격 시 떨구기.
-	줍는 판정은 서버에서 한다(클라이언트는 표시만).
+	필드 코인 생성·줍기·중앙 머신 점령 보너스·온보딩 스타터 코인.
+	보급은 중앙 머신 주변 고리에서만 한다. 줍는 판정은 서버에서 한다(클라이언트는 표시만).
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,6 +10,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
 local Roster = require(script.Parent:WaitForChild("Roster"))
+local Net = require(script.Parent:WaitForChild("Net"))
 local ArenaBuilder = require(script.Parent:WaitForChild("ArenaBuilder"))
 
 local CoinService = {}
@@ -76,17 +77,52 @@ function CoinService.reset()
 	CoinService.spawnClock = 0
 end
 
-local function randomFieldPosition()
-	local radius = math.max(6, ArenaBuilder.radius - 4)
+-- 스타터 코인 배치(스펙 3.3): 패드 전방 1개는 2스터드 앞, 나머지는 5스터드 좌우
+local STARTER_AHEAD = 2
+local STARTER_SIDE = 5
+
+-- 중앙 머신 주변 고리. 줄어든 바닥 밖으로 나가지 않도록 바깥 반경을 클램프한다.
+function CoinService.machineDropPosition()
+	local minR = Config.Coin.MachineDropMinRadius
+	local maxR = math.max(minR, math.min(Config.Coin.MachineDropMaxRadius, ArenaBuilder.radius - 3))
 	local angle = math.random() * math.pi * 2
-	local distance = math.sqrt(math.random()) * radius
+	-- 면적 균등 분포
+	local distance = math.sqrt(minR * minR + math.random() * (maxR * maxR - minR * minR))
 	return Vector3.new(math.cos(angle) * distance, Config.Arena.FloorY + 1.6, math.sin(angle) * distance)
 end
 
+-- 필드 코인 수가 MaxFieldCoins 를 넘지 않는 범위에서만 보급한다.
 function CoinService.spawnField(count)
+	local spawned = 0
 	for _ = 1, count do
-		makeCoin(randomFieldPosition(), Config.Coin.Value, 999, "field")
+		if #CoinService.coins >= Config.Coin.MaxFieldCoins then
+			break
+		end
+		makeCoin(CoinService.machineDropPosition(), Config.Coin.Value, 999, "field")
+		spawned = spawned + 1
 	end
+	return spawned
+end
+
+-- 온보딩 플레이어 앞(중앙 방향)에 스타터 코인을 놓는다. 최대 StarterCoins 개.
+function CoinService.spawnStarter(actor)
+	local pos = Roster.position(actor)
+	local toCenter = Vector3.new(-pos.X, 0, -pos.Z)
+	local forward = toCenter.Magnitude > 0.01 and toCenter.Unit or Vector3.new(0, 0, 1)
+	local side = Vector3.new(-forward.Z, 0, forward.X)
+	local y = Config.Arena.FloorY + 1.6
+	local base = Vector3.new(pos.X, y, pos.Z)
+	local offsets = {
+		forward * STARTER_AHEAD,
+		forward * STARTER_AHEAD + side * STARTER_SIDE,
+		forward * STARTER_AHEAD - side * STARTER_SIDE,
+	}
+	local placed = 0
+	for i = 1, math.min(Config.Onboarding.StarterCoins, #offsets) do
+		makeCoin(base + offsets[i], Config.Coin.Value, 999, "starter")
+		placed = placed + 1
+	end
+	return placed
 end
 
 -- 피격당한 쪽이 떨군 코인 (히트한 지점 주변에 흩뿌린다)
@@ -109,10 +145,23 @@ function CoinService.count()
 	return #CoinService.coins
 end
 
-local function pickupRadiusFor(actor)
+-- 온보딩 구간(R1 시작 직후 AutoPickupDuration 초)인지
+local function inOnboardWindow(actor, now)
+	return Config.Onboarding.Enabled
+		and actor.onboard
+		and Roster.phase == "round"
+		and Roster.roundIndex == 1
+		and now - Roster.roundStartedAt <= Config.Onboarding.AutoPickupDuration
+end
+
+local function pickupRadiusFor(actor, now)
 	local stats = Roster.effective(actor)
 	local magnet = stats.magnet > 0 and stats.magnet or 1
-	return Config.Coin.PickupRadius * magnet
+	local radius = Config.Coin.PickupRadius * magnet
+	if inOnboardWindow(actor, now) then
+		radius = math.max(radius, Config.Onboarding.AutoPickupRadius)
+	end
+	return radius
 end
 
 function CoinService.update(dt)
@@ -136,9 +185,13 @@ function CoinService.update(dt)
 			local taken = false
 			for _, actor in ipairs(actors) do
 				local distance = (Roster.position(actor) - entry.base).Magnitude
-				if distance <= pickupRadiusFor(actor) then
-					Roster.gain(actor, entry.value, "pickup")
+				if distance <= pickupRadiusFor(actor, now) then
+					local gained = Roster.gain(actor, entry.value, "pickup")
 					actor.gauge = math.min(Config.Spin.GaugeMax, actor.gauge + Config.Coin.SpinChargeOnPickup)
+					if inOnboardWindow(actor, now) and not actor.onboardCoinFx then
+						actor.onboardCoinFx = true
+						Net.fire(actor.player, "Fx", { kind = "onboard_coin", amount = gained })
+					end
 					if entry.part then
 						entry.part:Destroy()
 					end
@@ -156,18 +209,27 @@ function CoinService.update(dt)
 
 	CoinService.coins = keep
 
-	-- 중앙 머신 점령 보너스
+	-- 중앙 머신 점령 보너스: 생존자가 정확히 1명일 때만 지급(경합 중에는 발행 중단)
 	local machinePos = Vector3.new(0, Config.Arena.FloorY + 2, 0)
+	local onMachine = {}
 	for _, actor in ipairs(actors) do
 		local distance = (Roster.position(actor) - machinePos).Magnitude
 		if distance <= Config.Coin.MachineRadius then
+			table.insert(onMachine, actor)
+		else
+			actor.machineTime = 0
+		end
+	end
+	local contested = Config.Coin.MachineContestedBlocks and #onMachine >= 2
+	for _, actor in ipairs(onMachine) do
+		if contested then
+			actor.machineTime = 0
+		else
 			actor.machineTime = actor.machineTime + dt
 			while actor.machineTime >= 1 do
 				actor.machineTime = actor.machineTime - 1
 				Roster.gain(actor, Config.Coin.MachineRate, "machine")
 			end
-		else
-			actor.machineTime = 0
 		end
 	end
 
@@ -176,10 +238,7 @@ function CoinService.update(dt)
 		CoinService.spawnClock = CoinService.spawnClock + dt
 		if CoinService.spawnClock >= Config.Coin.SpawnInterval then
 			CoinService.spawnClock = 0
-			local want = math.min(3, Config.Coin.MaxFieldCoins - #CoinService.coins)
-			for _ = 1, want do
-				makeCoin(randomFieldPosition(), Config.Coin.Value, 999, "field")
-			end
+			CoinService.spawnField(Config.Coin.SpawnBatch)
 		end
 	end
 end

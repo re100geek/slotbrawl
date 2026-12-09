@@ -16,6 +16,13 @@ Roster.actors = {}
 Roster.order = {}
 Roster.matchStartedAt = os.clock()
 
+-- MatchService 가 갱신하는 공유 진행 상태. SpinService/CoinService 는 MatchService 를
+-- require 하지 않고(순환 방지) 여기서만 읽는다.
+Roster.phase = "lobby"
+Roster.roundIndex = 0
+Roster.roundStartedAt = 0
+Roster.dangerCount = 0
+
 local botIdCounter = 0
 
 function Roster.now()
@@ -95,6 +102,18 @@ local function baseActor(name, isBot)
 		machineTime = 0,
 		eliminatedAt = 0,
 		rankAtEnd = nil,
+		-- 세션 통계(매치가 바뀌어도 유지)
+		matchesPlayed = 0,
+		firstSpinDone = false,
+		-- 매치 통계(resetMatch 에서 초기화)
+		nonJackpotSpins = 0,
+		pityCount = 0,
+		perfectGuards = 0,
+		onboard = false,
+		onboardStep = nil,
+		onboardStartedAt = 0,
+		onboardCoinFx = false,
+		onboardBanner = false,
 		joinedAt = Roster.now(),
 		bot = nil,
 	}
@@ -183,6 +202,14 @@ function Roster.resetMatch()
 		actor.machineTime = 0
 		actor.eliminatedAt = 0
 		actor.rankAtEnd = nil
+		actor.nonJackpotSpins = 0
+		actor.pityCount = 0
+		actor.perfectGuards = 0
+		actor.onboard = false
+		actor.onboardStep = nil
+		actor.onboardStartedAt = 0
+		actor.onboardCoinFx = false
+		actor.onboardBanner = false
 	end
 end
 
@@ -192,7 +219,8 @@ function Roster.gain(actor, amount, reason)
 		return 0
 	end
 	local value = amount
-	if actor.goldenUntil > Roster.now() and reason ~= "settle" then
+	-- 골든 배율은 "새로 생기는" 코인(줍기·머신)에만 적용한다. 타격 이전·퍼펙트 가드 보전은 제외.
+	if actor.goldenUntil > Roster.now() and Roster.GOLDEN_REASONS[reason] then
 		value = value * Config.Spin.GoldenCoinMul
 	end
 	if value < 0 then
@@ -203,6 +231,23 @@ function Roster.gain(actor, amount, reason)
 		actor.lastGain = Roster.now()
 	end
 	return value
+end
+
+Roster.GOLDEN_REASONS = { pickup = true, machine = true, test = true }
+
+-- 제로섬 이전: from 이 가진 만큼만 옮기고 합계는 변하지 않는다. 골든 배율 없음.
+function Roster.transfer(fromActor, toActor, amount, reason)
+	if not fromActor or not toActor then
+		return 0
+	end
+	local actual = math.min(fromActor.coin, math.max(0, math.floor(amount or 0)))
+	if actual <= 0 then
+		return 0
+	end
+	fromActor.coin = fromActor.coin - actual
+	toActor.coin = toActor.coin + actual
+	toActor.lastGain = Roster.now()
+	return actual
 end
 
 function Roster.setCoin(actor, value)
@@ -381,6 +426,12 @@ function Roster.snapshot(viewer)
 		})
 	end
 	local me = viewer and Roster.actorForPlayer(viewer) or nil
+	-- 위험 구간 최상단(= 탈락권 중 가장 위) 코인. dangerCount 0 이면 선이 없다.
+	local dangerLine = 0
+	local danger = Roster.dangerCount
+	if danger > 0 and #ranked >= danger then
+		dangerLine = ranked[#ranked - danger + 1].coin
+	end
 	local stats = me and Roster.effective(me) or nil
 	local buffs = {}
 	if me then
@@ -409,8 +460,10 @@ function Roster.snapshot(viewer)
 			golden = me.goldenUntil > Roster.now(),
 			buffs = buffs,
 			speed = stats and stats.speed or 0,
+			onboardStep = me.onboardStep,
 		} or nil,
-		dangerLine = (#ranked >= 2) and ranked[#ranked - 1].coin or 0,
+		dangerCount = Roster.dangerCount,
+		dangerLine = dangerLine,
 	}
 end
 

@@ -18,12 +18,14 @@ Config.Match = {
 	SettleTime = 5,
 	ResultsTime = 9,
 	ResetTime = 2,
+	-- Rounds[i].eliminate 가 없을 때만 쓰는 기본값
 	EliminatePerRound = 2,
+	-- 8 → 7 → 5 → 2 → 우승자. 1R은 탈락 1명으로 첫 1분 이탈을 막는다.
 	Rounds = {
-		{ id = "R1", label = "ROUND 1", duration = 60 },
-		{ id = "R2", label = "ROUND 2", duration = 60 },
-		{ id = "R3", label = "ROUND 3", duration = 60 },
-		{ id = "FINAL", label = "FINAL", duration = 45 },
+		{ id = "R1", label = "ROUND 1", duration = 60, eliminate = 1 },
+		{ id = "R2", label = "ROUND 2", duration = 60, eliminate = 2 },
+		{ id = "R3", label = "ROUND 3", duration = 60, eliminate = 3 },
+		{ id = "FINAL", label = "FINAL", duration = 45, eliminate = 0 },
 	},
 	HudHz = 5,
 }
@@ -70,16 +72,34 @@ Config.Combat = {
 -- 코인 ---------------------------------------------------------------
 Config.Coin = {
 	Value = 1,
-	SpawnInterval = 2.0,
-	MaxFieldCoins = 18,
+	-- 필드 코인은 중앙 머신 주변 고리에서만 보급한다(타격은 순수 이전이라 코인을 만들지 않음)
+	SpawnInterval = 3.5,
+	SpawnBatch = 2,
+	MaxFieldCoins = 10,
+	RoundStartCoins = 4,
+	MachineDropMinRadius = 4,
+	MachineDropMaxRadius = 14,
 	MaxDropCoins = 14,
 	PickupRadius = 4.0,
 	MagnetMultiplier = 2.0,
 	MachineRadius = 8.5,
 	MachineRate = 1.0,
+	-- true 면 머신 반경 안에 생존자가 정확히 1명일 때만 +MachineRate/s
+	MachineContestedBlocks = true,
 	DropLifetime = 12,
 	StartCoins = 0,
 	SpinChargeOnPickup = 2,
+}
+
+-- 첫 60초 온보딩 (세션 첫 매치 R1 전용) ----------------------------------
+Config.Onboarding = {
+	Enabled = true,
+	StarterCoins = 3,
+	AutoPickupRadius = 6.5,
+	AutoPickupDuration = 3.0,
+	SpinReadyAt = 10,
+	SurvivePhaseAt = 25,
+	FirstSpinOutcome = "jackpot",
 }
 
 -- 스핀 ---------------------------------------------------------------
@@ -94,7 +114,10 @@ Config.Spin = {
 		perSecond = 1.5,
 	},
 	-- 순위 구간별 "별(와일드)" 가중치 (기획안 5장)
-	StarWeight = { top = 0.08, mid = 0.12, low = 0.18 },
+	StarWeight = { top = 0.06, mid = 0.09, low = 0.14 },
+	-- 하위권 천장: 비-잭팟 N회 뒤 다음 스핀을 잭팟으로 확정, 매치당 상한
+	LowPityThreshold = 2,
+	LowPityMaxPerMatch = 1,
 	PairDuration = 8,
 	TripleDuration = 12,
 	BlankDuration = 3,

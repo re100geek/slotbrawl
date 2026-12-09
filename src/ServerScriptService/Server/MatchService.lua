@@ -1,8 +1,9 @@
 --[[
 	SLOTBRAWL · 매치 진행 (M0 정산 + M1 스핀 연동)
 
-	로비 → R1 → 정산(하위 2명 추락) → R2 → 정산 → R3 → 정산 → 결승 → 결과 → 로비 …
-	코인 순위가 곧 생존. 정산 카운트다운 5초 후 바닥이 열린다.
+	로비 → R1 → 정산(하위 1명) → R2 → 정산(2명) → R3 → 정산(3명) → 결승 → 결과 → 로비 …
+	라운드별 탈락 인원은 Config.Match.Rounds[].eliminate. 코인 순위가 곧 생존.
+	정산 카운트다운 5초 후 바닥이 열린다. 세션 첫 매치 R1 은 온보딩 타임라인을 겸한다.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,6 +12,7 @@ local Config = require(Shared:WaitForChild("Config"))
 
 local Roster = require(script.Parent:WaitForChild("Roster"))
 local Net = require(script.Parent:WaitForChild("Net"))
+local Telemetry = require(script.Parent:WaitForChild("Telemetry"))
 local ArenaBuilder = require(script.Parent:WaitForChild("ArenaBuilder"))
 local CoinService = require(script.Parent:WaitForChild("CoinService"))
 local CombatService = require(script.Parent:WaitForChild("CombatService"))
@@ -26,9 +28,30 @@ MatchService.roundIndex = 0
 MatchService.winner = nil
 MatchService.pendingElimination = {}
 MatchService.hudAccum = 0
+MatchService.round1Humans = {}
 
 local function rounds()
 	return Config.Match.Rounds
+end
+
+-- 라운드 탈락 인원(설정값). 결승 인원 2명을 보장하도록 생존자 수로 클램프한다.
+local function eliminateCount(index, aliveCount)
+	local cfg = rounds()[index]
+	local want = cfg and cfg.eliminate or Config.Match.EliminatePerRound
+	return math.min(want, math.max(0, aliveCount - 2))
+end
+
+-- SpinService/CoinService 가 MatchService 를 require 하지 않고 읽는 공유 상태
+local function syncRoster(roundStartedAt)
+	Roster.phase = MatchService.phase
+	Roster.roundIndex = MatchService.roundIndex
+	if roundStartedAt then
+		Roster.roundStartedAt = roundStartedAt
+	end
+end
+
+local function userIdOf(actor)
+	return actor.player and actor.player.UserId or 0
 end
 
 function MatchService.timeLeft()
@@ -97,8 +120,16 @@ function MatchService.beginMatch()
 	for index, actor in ipairs(alive) do
 		actor.spawnIndex = index
 		teleport(actor, ArenaBuilder.spawnPosition(index))
+		if not actor.isBot then
+			actor.matchesPlayed = actor.matchesPlayed + 1
+			if actor.matchesPlayed == 3 then
+				Telemetry.record("match3_retained", {
+					userId = userIdOf(actor),
+					matchesPlayed = actor.matchesPlayed,
+				}, actor.player)
+			end
+		end
 	end
-	CoinService.spawnField(8)
 	MatchService.roundIndex = 0
 	MatchService.startRound(1)
 end
@@ -120,7 +151,26 @@ function MatchService.startRound(index)
 	for i, actor in ipairs(alive) do
 		teleport(actor, ArenaBuilder.spawnPosition(i))
 	end
-	CoinService.spawnField(6)
+	Roster.dangerCount = eliminateCount(index, #alive)
+	syncRoster(Roster.now())
+
+	-- 라운드 시작 보급: 온보딩 플레이어 앞 스타터 코인이 예산(RoundStartCoins)에서 먼저 나간다.
+	local starters = 0
+	if index == 1 then
+		MatchService.round1Humans = {}
+		for _, actor in ipairs(alive) do
+			if not actor.isBot then
+				table.insert(MatchService.round1Humans, actor)
+				if Config.Onboarding.Enabled and actor.matchesPlayed == 1 and not actor.firstSpinDone then
+					actor.onboard = true
+					actor.onboardStep = "coins"
+					actor.onboardStartedAt = Roster.now()
+					starters = starters + CoinService.spawnStarter(actor)
+				end
+			end
+		end
+	end
+	CoinService.spawnField(math.max(0, Config.Coin.RoundStartCoins - starters))
 
 	Net.fireAll("Announce", {
 		kind = "round",
@@ -132,13 +182,13 @@ end
 function MatchService.startSettle()
 	MatchService.phase = "settle"
 	MatchService.phaseEndsAt = Roster.now() + Config.Match.SettleTime
+	syncRoster()
 	local ranked = Roster.ranks(true)
 	local doomed = {}
-	if #ranked > 2 then
-		for i = #ranked, #ranked - Config.Match.EliminatePerRound + 1, -1 do
-			if ranked[i] then
-				table.insert(doomed, ranked[i])
-			end
+	local count = eliminateCount(MatchService.roundIndex, #ranked)
+	for i = #ranked, #ranked - count + 1, -1 do
+		if ranked[i] then
+			table.insert(doomed, ranked[i])
 		end
 	end
 	MatchService.pendingElimination = doomed
@@ -167,6 +217,28 @@ function MatchService.applyElimination()
 	MatchService.pendingElimination = {}
 	local list = rounds()
 
+	local doomedSet = {}
+	for _, actor in ipairs(doomed) do
+		doomedSet[actor] = true
+	end
+	-- R1 정산 직후 계측: 탈락 처리 전 순위로 인간 플레이어별 기록
+	local round1 = MatchService.roundIndex == 1
+	if round1 then
+		Roster.ranks(true)
+		for _, actor in ipairs(MatchService.round1Humans) do
+			if Roster.actors[actor.id] == actor then
+				Telemetry.record("round1_complete", {
+					userId = userIdOf(actor),
+					survived = not doomedSet[actor] and actor.alive,
+					rank = actor.rank,
+					coin = actor.coin,
+					aliveCount = Roster.aliveCount() - #doomed,
+				}, actor.player)
+			end
+			actor.onboardStep = nil
+		end
+	end
+
 	for _, actor in ipairs(doomed) do
 		if actor.alive then
 			eliminate(actor)
@@ -188,6 +260,17 @@ end
 function MatchService.startResults()
 	MatchService.phase = "results"
 	MatchService.phaseEndsAt = Roster.now() + Config.Match.ResultsTime
+	Roster.dangerCount = 0
+	syncRoster()
+	for _, actor in ipairs(Roster.all()) do
+		actor.onboardStep = nil
+		if not actor.isBot and actor.matchesPlayed >= 1 then
+			Telemetry.record("perfect_guard_count", {
+				userId = userIdOf(actor),
+				count = actor.perfectGuards,
+			}, actor.player)
+		end
+	end
 	local ranked = Roster.ranks(true)
 	local winner = ranked[1]
 	MatchService.winner = winner
@@ -203,7 +286,40 @@ function MatchService.startLobby()
 	MatchService.phaseEndsAt = Roster.now() + Config.Match.LobbyTime
 	MatchService.roundIndex = 0
 	MatchService.winner = nil
-	Net.fireAll("Announce", { kind = "lobby", text = "SLOTBRAWL", sub = "MATCH STARTING" })
+	Roster.dangerCount = 0
+	syncRoster()
+	Net.fireAll("Announce", {
+		kind = "lobby",
+		text = "SLOTBRAWL",
+		sub = string.format("%d FIGHT FOR COINS. LOWEST FALLS.", Config.Match.MaxActors),
+	})
+end
+
+-- 신규 플레이어 R1 타임라인: 10초 게이지 보충 → 25초 생존 구간 전환 (전부 서버 판정)
+local function updateOnboarding()
+	if Roster.phase ~= "round" or Roster.roundIndex ~= 1 or not Config.Onboarding.Enabled then
+		return
+	end
+	local elapsed = Roster.now() - Roster.roundStartedAt
+	for _, actor in ipairs(Roster.all()) do
+		if actor.onboard and actor.alive and actor.onboardStep then
+			if actor.onboardStep == "coins" and elapsed >= Config.Onboarding.SpinReadyAt then
+				if actor.firstSpinDone then
+					actor.onboardStep = "survive"
+				else
+					actor.gauge = Config.Spin.GaugeMax
+					actor.onboardStep = "spin"
+				end
+			end
+			if elapsed >= Config.Onboarding.SurvivePhaseAt then
+				actor.onboardStep = "survive"
+				if not actor.onboardBanner then
+					actor.onboardBanner = true
+					Net.fire(actor.player, "Announce", { kind = "onboard", text = "OUTLAST THE DROP" })
+				end
+			end
+		end
+	end
 end
 
 function MatchService.broadcast()
@@ -229,6 +345,7 @@ function MatchService.update(dt)
 	CombatService.update(dt)
 	BotService.update(dt, MatchService.phase == "round")
 	if MatchService.phase == "round" then
+		updateOnboarding()
 		CoinService.update(dt)
 	end
 	EventService.update(dt, MatchService.phase == "round", MatchService.roundIndex)

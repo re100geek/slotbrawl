@@ -7,7 +7,8 @@
 	  C. 전투: 코인 강탈 / 쿨다운 / 3연타 넉백 / 퍼펙트 가드 / 일반 가드
 	  D. 스핀 확률: 순위 구간별 별 가중치 → 잭팟 분포
 	  E. 스핀 동작: 게이지 소모 / 심볼 효과 / 꽝 환급 / 리롤 토큰 / 스핀 방해
-	  F. 매치: 라운드 → 정산(하위 2명) → 결승 → 결과 / 동률 규칙 / HUD 스냅샷
+	  F. 매치: 라운드 → 정산(1/2/3명 차등) → 결승 → 결과 / 동률 규칙 / HUD 스냅샷
+	  G. P1 개선: 제로섬 코인 · 중앙 머신 보급/경합 · 하위권 천장 · 첫 60초 온보딩 · 계측 6종
 ]]
 
 local G = _G
@@ -27,6 +28,7 @@ local CombatService = require(ServerFolder.CombatService)
 local SpinService = require(ServerFolder.SpinService)
 local BotService = require(ServerFolder.BotService)
 local MatchService = require(ServerFolder.MatchService)
+local Telemetry = require(ServerFolder.Telemetry)
 
 local passed, failed = 0, 0
 local function check(name, condition, detail)
@@ -236,7 +238,7 @@ local badReel = false
 local kindCount = { blank = 0, pair = 0, triple = 0, jackpot = 0, mega = 0 }
 local ITER = 20000
 for _, tier in ipairs({ "top", "mid", "low" }) do
-	local weight = (tier == "top" and 0.08) or (tier == "low" and 0.18) or 0.12
+	local weight = Config.Spin.StarWeight[tier]
 	for _ = 1, ITER do
 		local outcome = SpinTable.roll(rng, weight)
 		stats[tier].total = stats[tier].total + 1
@@ -260,20 +262,20 @@ local topRate = pct(stats.top.jackpot, stats.top.total)
 local midRate = pct(stats.mid.jackpot, stats.mid.total)
 local lowRate = pct(stats.low.jackpot, stats.low.total)
 check("D1 릴 심볼 전부 유효", badReel == false)
-check("D2 상위권 잭팟 ≈1.8%", topRate > 1.2 and topRate < 2.6, string.format("%.2f%%", topRate))
-check("D3 중위권 잭팟 ≈4.0%", midRate > 3.2 and midRate < 5.0, string.format("%.2f%%", midRate))
-check("D4 하위권 잭팟 ≈8.6%", lowRate > 7.2 and lowRate < 10.2, string.format("%.2f%%", lowRate))
+check("D2 상위권 잭팟 ≈1.04%", topRate > 0.6 and topRate < 1.6, string.format("%.2f%%", topRate))
+check("D3 중위권 잭팟 ≈2.28%", midRate > 1.7 and midRate < 3.0, string.format("%.2f%%", midRate))
+check("D4 하위권 잭팟 ≈5.33%", lowRate > 4.4 and lowRate < 6.4, string.format("%.2f%%", lowRate))
 check("D5 하위권이 상위권보다 잭팟 확률 높음", lowRate > topRate * 2, string.format("%.1f vs %.1f", lowRate, topRate))
 local blankRate = pct(kindCount.blank or 0, ITER)
-check("D6 중위권 꽝 ≈33%", blankRate > 26 and blankRate < 40, string.format("%.1f%%", blankRate))
+check("D6 중위권 꽝 ≈36%", blankRate > 31 and blankRate < 41, string.format("%.1f%%", blankRate))
 check("D7 2개/3개 일치 존재", (kindCount.pair or 0) > 0 and (kindCount.triple or 0) > 0)
 check("D8 별 2개는 잭팟", SpinTable.evaluate({ "star", "star", "flame" }).kind == "jackpot")
 check("D9 별 3개는 메가", SpinTable.evaluate({ "star", "star", "star" }).kind == "mega")
 check("D10 별 1개 + 같은 심볼 2개 = 3개 일치", SpinTable.evaluate({ "star", "flame", "flame" }).kind == "triple")
 check("D11 별 0 + 모두 다름 = 꽝", SpinTable.evaluate({ "flame", "speed", "shield" }).kind == "blank")
-check("D12 순위 구간 가중치 8/12/18", SpinTable.starWeightFor(1, 8) == 0.08
-	and SpinTable.starWeightFor(4, 8) == 0.12
-	and SpinTable.starWeightFor(7, 8) == 0.18)
+check("D12 순위 구간 가중치 6/9/14", SpinTable.starWeightFor(1, 8) == 0.06
+	and SpinTable.starWeightFor(4, 8) == 0.09
+	and SpinTable.starWeightFor(7, 8) == 0.14)
 
 -- E. 스핀 동작 --------------------------------------------------------
 local function stepSpin(seconds)
@@ -423,7 +425,7 @@ for _, actor in ipairs(Roster.all()) do
 end
 check("F7 봇이 아레나 밖으로 나가지 않는다", inside)
 
--- 라운드 종료 직전에 코인을 결정적으로 세팅 → 하위 2명을 확정
+-- 라운드 종료 직전에 코인을 결정적으로 세팅 → 하위 1명을 확정(R1 탈락 1명)
 local radiusBefore = ArenaBuilder.radius
 advance(MatchService.timeLeft() - 1.5, 0.5)
 local rankNow = Roster.ranks(true)
@@ -431,27 +433,22 @@ for index, actor in ipairs(rankNow) do
 	Roster.setCoin(actor, 200 - index * 10)
 end
 local expectedA = rankNow[#rankNow]
-local expectedB = rankNow[#rankNow - 1]
+local expectedB = rankNow[#rankNow - 1] -- R1 에서는 살아남아야 한다
 advance(2.0, 0.5)
 check("F8 라운드 종료 → settle", MatchService.phase == "settle", MatchService.phase)
 check("F9 정산 5초 카운트다운", MatchService.timeLeft() <= Config.Match.SettleTime + 0.1)
 local pending = MatchService.pendingElimination
-check("F10 정산 대상 2명", pending and #pending == 2, pending and #pending)
-local pendingMatches = false
-if pending and #pending == 2 then
-	pendingMatches = (pending[1] == expectedA and pending[2] == expectedB)
-		or (pending[2] == expectedA and pending[1] == expectedB)
-end
-check("F11 정산 대상이 코인 하위 2명", pendingMatches)
+check("F10 정산 대상 1명", pending and #pending == 1, pending and #pending)
+check("F11 정산 대상이 코인 최하위 1명", pending and pending[1] == expectedA)
 advance(Config.Match.SettleTime + 0.2, 0.5)
-check("F12 하위 2명 탈락", expectedA.alive == false and expectedB.alive == false)
-check("F13 생존 6명", Roster.aliveCount() == 6, Roster.aliveCount())
+check("F12 최하위 1명만 탈락", expectedA.alive == false and expectedB.alive == true)
+check("F13 생존 7명", Roster.aliveCount() == 7, Roster.aliveCount())
 check("F14 R2 시작", MatchService.roundIndex == 2 and MatchService.phase == "round", MatchService.roundIndex)
 check("F15 아레나 축소", ArenaBuilder.radius <= radiusBefore, ArenaBuilder.radius)
 
 -- HUD 스냅샷
 local snapshot = Roster.snapshot(p1)
-check("F16 스냅샷 보드 6명", #snapshot.board == 6, #snapshot.board)
+check("F16 스냅샷 보드 7명", #snapshot.board == 7, #snapshot.board)
 check("F17 스냅샷 내 정보", snapshot.me ~= nil and snapshot.me.coin == a1.coin)
 check("F18 스냅샷 코인 내림차순", (snapshot.board[1].coin >= snapshot.board[#snapshot.board].coin))
 local stateFire = fireWithTarget("State", "Tester1")
@@ -480,7 +477,7 @@ end
 -- R2, R3, 결승 진행
 advance(MatchService.timeLeft() + 0.2, 0.5)
 advance(Config.Match.SettleTime + 0.2, 0.5)
-check("F21 R3 시작 후 생존 4명", Roster.aliveCount() == 4, Roster.aliveCount())
+check("F21 R3 시작 후 생존 5명", Roster.aliveCount() == 5, Roster.aliveCount())
 advance(MatchService.timeLeft() + 0.2, 0.5)
 advance(Config.Match.SettleTime + 0.2, 0.5)
 check("F22 결승 진출 2명", Roster.aliveCount() == 2, Roster.aliveCount())
@@ -502,6 +499,311 @@ check("F28 재시작 시 전원 생존", Roster.aliveCount() == #Roster.all(), R
 G.REMOVE_PLAYER(p2)
 GAME.step(0.1)
 check("F29 이탈 시 명부 정리", Roster.actorForPlayer(p2) == nil)
+
+-- G. P1 개선 규칙 ------------------------------------------------------
+-- 제로섬 타격 / 중앙 머신 보급·경합 / 하위권 천장 / 첫 60초 온보딩 / 계측 6종
+do
+	local function hasFire(remote, target, kind)
+		for _, entry in ipairs(G.FIRE_LOG or {}) do
+			local payload = entry.args and entry.args[1]
+			if entry.remote == remote and entry.target == target and type(payload) == "table" and payload.kind == kind then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function countFire(remote, target, kind)
+		local n = 0
+		for _, entry in ipairs(G.FIRE_LOG or {}) do
+			local payload = entry.args and entry.args[1]
+			if entry.remote == remote and entry.target == target and type(payload) == "table" and payload.kind == kind then
+				n = n + 1
+			end
+		end
+		return n
+	end
+
+	local function findEvent(event, predicate)
+		for _, entry in ipairs(Telemetry.list(event)) do
+			if predicate(entry.data) then
+				return entry.data
+			end
+		end
+		return nil
+	end
+
+	local function countKind(kind)
+		local n = 0
+		for _, entry in ipairs(CoinService.coins) do
+			if entry.kind == kind then
+				n = n + 1
+			end
+		end
+		return n
+	end
+
+	-- 전투 제로섬 -------------------------------------------------------
+	Roster.clearBots()
+	CoinService.reset()
+	a1.alive = true
+	a1.buffs = {}
+	a1.goldenUntil = 0
+	a1.spinUntil = 0
+	a1.stunUntil = 0
+	a1.guardUntil = 0
+	a1.invulnUntil = 0
+	local victim = Roster.addBot("GV")
+	victim.bot.pos = Vector3.new(10, Config.Arena.FloorY + 1.6, 10)
+	place(p1, Vector3.new(10, 3, 16), Vector3.new(10, 3, 10))
+	GAME.step(0.4)
+
+	local function readyToHit()
+		a1.attackReadyAt = 0
+		a1.stunUntil = 0
+		a1.invulnUntil = 0
+		victim.invulnUntil = 0
+		victim.guardUntil = 0
+		victim.coin = 20
+		a1.coin = 5
+	end
+
+	readyToHit()
+	local total = a1.coin + victim.coin
+	local _, hitAmount = CombatService.attack(a1)
+	check("G1 일반 타격 코인 총합 불변", hitAmount == 2 and a1.coin + victim.coin == total and a1.coin == 7,
+		string.format("amount=%s a1=%d victim=%d", tostring(hitAmount), a1.coin, victim.coin))
+
+	readyToHit()
+	a1.goldenUntil = Roster.now() + Config.Spin.GoldenDuration
+	local _, goldenAmount = CombatService.attack(a1)
+	check("G2 골든 모드 타격도 제로섬 (배율 미적용)", goldenAmount == 2 and a1.coin == 7 and victim.coin == 18 and a1.coin + victim.coin == total,
+		string.format("amount=%s a1=%d victim=%d", tostring(goldenAmount), a1.coin, victim.coin))
+	a1.goldenUntil = 0
+
+	readyToHit()
+	Roster.addBuff(a1, "flame", 2, Config.Spin.PairDuration, { kind = "symbol" })
+	local _, burnAmount = CombatService.attack(a1)
+	check("G3 화염 화상 타격도 제로섬", burnAmount == 3 and a1.coin + victim.coin == total and a1.coin == 8,
+		string.format("amount=%s a1=%d victim=%d", tostring(burnAmount), a1.coin, victim.coin))
+	a1.buffs = {}
+
+	check("G4 타격 시 바닥 코인 미생성", CoinService.count() == 0, CoinService.count())
+
+	readyToHit()
+	victim.coin = 10
+	a1.coin = 5
+	a1.perfectGuards = 0
+	CombatService.guard(a1, true)
+	GAME.step(0.05)
+	local perfect = CombatService.applyHit(victim, a1, false)
+	check("G5 퍼펙트 가드는 공격자 코인에서 이전 (-2/+2)",
+		perfect == "perfect" and victim.coin == 8 and a1.coin == 7 and a1.perfectGuards == 1,
+		string.format("%s victim=%d a1=%d pg=%d", tostring(perfect), victim.coin, a1.coin, a1.perfectGuards))
+	CombatService.guard(a1, false)
+
+	-- 중앙 머신 고리 보급 ------------------------------------------------
+	Roster.clearBots()
+	CoinService.reset()
+	place(p1, Vector3.new(40, 3, 0))
+	local maxCount = 0
+	for _ = 1, 8 do
+		CoinService.update(Config.Coin.SpawnInterval + 0.05)
+		maxCount = math.max(maxCount, CoinService.count())
+	end
+	local ringOk = CoinService.count() > 0
+	for _, entry in ipairs(CoinService.coins) do
+		local dist = Vector3.new(entry.base.X, 0, entry.base.Z).Magnitude
+		if dist < Config.Coin.MachineDropMinRadius - 0.001 or dist > Config.Coin.MachineDropMaxRadius + 0.001 then
+			ringOk = false
+		end
+	end
+	check("G6 자동 스폰 코인은 중앙 머신 고리 [4, 14] 안", ringOk)
+	check("G7 필드 코인 상한 10", maxCount == Config.Coin.MaxFieldCoins, maxCount)
+
+	-- 중앙 머신 경합 ------------------------------------------------------
+	CoinService.reset()
+	local rival = Roster.addBot("Rival")
+	rival.bot.pos = Vector3.new(2, Config.Arena.FloorY + 1.6, 0)
+	rival.coin = 0
+	a1.coin = 0
+	a1.machineTime = 0
+	place(p1, Vector3.new(0, 3, 0))
+	for _ = 1, 3 do
+		CoinService.update(0.5)
+	end
+	check("G8 머신 2인 경합 시 보너스 0", a1.coin == 0 and rival.coin == 0,
+		string.format("a1=%d rival=%d", a1.coin, rival.coin))
+	rival.bot.pos = Vector3.new(30, Config.Arena.FloorY + 1.6, 30)
+	for _ = 1, 3 do
+		CoinService.update(0.5)
+	end
+	check("G9 1명만 남으면 +1/s 재개", a1.coin >= 1 and rival.coin == 0, a1.coin)
+
+	-- 하위권 천장 -----------------------------------------------------------
+	Roster.clearBots()
+	CoinService.reset()
+	local fixed = { 100, 90, 60, 50, 5 }
+	for index, coins in ipairs(fixed) do
+		Roster.addBot("Fix" .. index).coin = coins
+	end
+	a1.coin = 3 -- 6명 중 6위 = low
+	place(p1, Vector3.new(0, 3, 30))
+	check("G10a 하위권 구간 확인", SpinTable.tierFor(Roster.rankOf(a1), Roster.aliveCount()) == "low")
+
+	local function spinOnce(actor)
+		actor.spinUntil = 0
+		actor.gauge = Config.Spin.GaugeMax
+		actor.pendingSpin = nil
+		local _, outcome = SpinService.spin(actor)
+		return outcome
+	end
+	local function isJackpot(outcome)
+		return outcome and (outcome.kind == "jackpot" or outcome.kind == "mega")
+	end
+
+	a1.pityCount = 0
+	a1.nonJackpotSpins = 0
+	local guard = 0
+	while a1.nonJackpotSpins < Config.Spin.LowPityThreshold and guard < 500 do
+		spinOnce(a1)
+		guard = guard + 1
+	end
+	local fxBefore = countFire("Fx", "Tester1", "pity_spin")
+	local third = spinOnce(a1)
+	local pityEvent = Telemetry.last("spin_result_rank")
+	check("G10 하위권 비-잭팟 2연속 뒤 3번째 스핀은 잭팟 확정",
+		isJackpot(third) and a1.pityCount == 1 and a1.nonJackpotSpins == 0 and pityEvent.data.pity == true,
+		third and third.kind)
+	check("G11 천장 발동 시 pity_spin Fx 전송", countFire("Fx", "Tester1", "pity_spin") == fxBefore + 1)
+
+	guard = 0
+	while a1.nonJackpotSpins < Config.Spin.LowPityThreshold and guard < 500 do
+		spinOnce(a1)
+		guard = guard + 1
+	end
+	spinOnce(a1)
+	check("G12 천장은 매치당 1회만", a1.pityCount == Config.Spin.LowPityMaxPerMatch
+		and Telemetry.last("spin_result_rank").data.pity == false, a1.pityCount)
+
+	a1.nonJackpotSpins = 1
+	guard = 0
+	local natural
+	repeat
+		natural = spinOnce(a1)
+		guard = guard + 1
+	until isJackpot(natural) or guard >= 1000
+	check("G13 자연 잭팟이면 연속 비-잭팟 카운터 리셋", isJackpot(natural) and a1.nonJackpotSpins == 0
+		and Telemetry.last("spin_result_rank").data.pity == false)
+
+	a1.coin = 1000 -- 1위 = top 구간에는 천장 없음
+	a1.pityCount = 0
+	a1.nonJackpotSpins = Config.Spin.LowPityThreshold + 3
+	spinOnce(a1)
+	check("G14 상위권에는 천장 미적용", Telemetry.last("spin_result_rank").data.tier == "top"
+		and Telemetry.last("spin_result_rank").data.pity == false and a1.pityCount == 0)
+
+	-- 첫 60초 온보딩 ------------------------------------------------------
+	Roster.clearBots()
+	CoinService.reset()
+	local p3 = G.ADD_PLAYER("Tester3", 1003)
+	GAME.step(0.1)
+	GAME.step(0.6)
+	local a3 = Roster.actorForPlayer(p3)
+
+	MatchService.startLobby()
+	local lobbyFire = lastFire("Announce")
+	check("G15 로비 부제 한 문장", lobbyFire ~= nil and lobbyFire.args[1].kind == "lobby"
+		and lobbyFire.args[1].sub == "8 FIGHT FOR COINS. LOWEST FALLS.", lobbyFire and lobbyFire.args[1].sub)
+
+	MatchService.beginMatch()
+	check("G16 R1 시작 코인 4개 (스타터 3 + 중앙 1)", CoinService.count() == Config.Coin.RoundStartCoins
+		and countKind("starter") == Config.Onboarding.StarterCoins, CoinService.count())
+	check("G17 단계 coins + 위험 인원 1 (R1)", a3.onboardStep == "coins" and Roster.snapshot(p3).me.onboardStep == "coins"
+		and Roster.snapshot(p3).dangerCount == 1)
+	check("G18 3번째 매치 계측", findEvent("match3_retained", function(d)
+		return d.userId == 1001 and d.matchesPlayed == 3
+	end) ~= nil)
+
+	advance(2.0, 0.1)
+	check("G19 무입력 2초 → 코인 자동 흡수 + onboard_coin Fx", a3.coin >= 1 and hasFire("Fx", "Tester3", "onboard_coin"), a3.coin)
+
+	advance(Config.Onboarding.SpinReadyAt - 2.0 + 0.4, 0.1)
+	local stateFire = fireWithTarget("State", "Tester3")
+	check("G20 10초 → 게이지 100 + onboardStep spin", a3.gauge == Config.Spin.GaugeMax and a3.onboardStep == "spin"
+		and stateFire ~= nil and stateFire.args[1].me.onboardStep == "spin", a3.gauge)
+
+	local spinOk, firstOutcome = SpinService.spin(a3)
+	local spinTime = Telemetry.last("onboarding_spin_time")
+	check("G21 첫 스핀 잭팟 고정 + onboarding_spin_time 기록", spinOk == true and firstOutcome.kind == "jackpot"
+		and spinTime ~= nil and spinTime.data.userId == 1003 and spinTime.data.withinTarget == true
+		and a3.firstSpinDone == true and a3.onboardStep == "survive" and a3.pityCount == Config.Spin.LowPityMaxPerMatch)
+
+	advance(Config.Onboarding.SurvivePhaseAt - Config.Onboarding.SpinReadyAt, 0.1)
+	local bannerSent = false
+	for _, entry in ipairs(G.FIRE_LOG) do
+		local payload = entry.args and entry.args[1]
+		if entry.remote == "Announce" and entry.target == "Tester3" and type(payload) == "table"
+			and payload.kind == "onboard" and payload.text == "OUTLAST THE DROP" then
+			bannerSent = true
+		end
+	end
+	check("G22 25초 → OUTLAST THE DROP 배너 1회", bannerSent)
+
+	-- R1 종료 정산 (a3 는 상위권으로 세팅해 생존)
+	advance(MatchService.timeLeft() - 1.5, 0.5)
+	for index, actor in ipairs(Roster.ranks(true)) do
+		Roster.setCoin(actor, 200 - index * 10)
+	end
+	Roster.setCoin(a3, 500)
+	advance(2.0, 0.5)
+	advance(Config.Match.SettleTime + 0.2, 0.5)
+	local r1 = findEvent("round1_complete", function(d)
+		return d.userId == 1003
+	end)
+	check("G23 R1 정산 후 round1_complete 계측", r1 ~= nil and r1.survived == true and r1.rank == 1 and a3.onboardStep == nil
+		and Roster.aliveCount() == Config.Match.MaxActors - 1, r1 and tostring(r1.survived))
+	check("G24 R2 위험 인원 2 동기화", MatchService.roundIndex == 2 and Roster.snapshot(p3).dangerCount == 2)
+
+	-- 2번째 매치: 온보딩 미발동
+	local onboardFxBefore = countFire("Fx", "Tester3", "onboard_coin")
+	MatchService.startLobby()
+	MatchService.beginMatch()
+	check("G25 2판째 스타터 코인·온보딩 미발동", a3.matchesPlayed == 2 and a3.onboard == false and a3.onboardStep == nil
+		and countKind("starter") == 0 and CoinService.count() == Config.Coin.RoundStartCoins)
+	advance(Config.Onboarding.SpinReadyAt + 1.0, 0.1)
+	check("G26 2판째 10초 게이지 보충 없음 + onboard_coin 미전송", a3.gauge < Config.Spin.GaugeMax and a3.onboardStep == nil
+		and countFire("Fx", "Tester3", "onboard_coin") == onboardFxBefore, a3.gauge)
+	spinOnce(a3)
+	check("G27 2판째 첫 스핀은 고정 아님", Telemetry.last("spin_result_rank").data.forcedFirst == false)
+
+	-- 탈락 후 이탈 계측 (a3 를 R1 최하위로)
+	advance(MatchService.timeLeft() - 1.5, 0.5)
+	for index, actor in ipairs(Roster.ranks(true)) do
+		Roster.setCoin(actor, 100 + index * 10)
+	end
+	Roster.setCoin(a3, 0)
+	advance(2.0, 0.5)
+	advance(Config.Match.SettleTime + 0.2, 0.5)
+	local fell = a3.alive == false and a3.eliminatedAt > 0
+	G.REMOVE_PLAYER(p3)
+	local quit = findEvent("elimination_quit", function(d)
+		return d.userId == 1003
+	end)
+	check("G28 탈락 후 이탈 → elimination_quit 계측", fell and quit ~= nil and quit.roundIndex == 2, quit and quit.roundIndex)
+
+	-- 계측 6종 전부 기록 -----------------------------------------------------
+	local missing = {}
+	for _, name in ipairs(Telemetry.EVENTS) do
+		if Telemetry.count(name) == 0 then
+			table.insert(missing, name)
+		end
+	end
+	check("G29 계측 6종 전부 기록", #Telemetry.EVENTS == 6 and #missing == 0, table.concat(missing, ","))
+	check("G30 perfect_guard_count 기록 형식", findEvent("perfect_guard_count", function(d)
+		return type(d.userId) == "number" and type(d.count) == "number"
+	end) ~= nil)
+end
 
 print("------------------------------------------------------------")
 print(string.format("SLOTBRAWL sim: %d passed, %d failed", passed, failed))

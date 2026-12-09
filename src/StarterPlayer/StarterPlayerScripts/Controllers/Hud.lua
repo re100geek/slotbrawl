@@ -328,17 +328,18 @@ function Hud.build(parentGui)
 	local function actionButton(spec, text, color)
 		local button = rect(spec, root, "TextButton", { BackgroundColor3 = color })
 		corner(button, 18)
-		stroke(button, 3, COLORS.ink)
+		local outline = stroke(button, 3, COLORS.ink)
 		button.Font = Enum.Font.FredokaOne
 		button.Text = text
 		button.TextColor3 = COLORS.ink
 		button.TextSize = 18
 		button.AutoButtonColor = true
-		return button
+		return button, outline
 	end
 
 	refs.attackButton = actionButton(Hud.LAYOUT.attack, "PUNCH", COLORS.red)
-	refs.spinButton = actionButton(Hud.LAYOUT.spinBtn, "SPIN", COLORS.turquoise)
+	-- 온보딩 발광용으로 스핀 버튼 테두리를 따로 쥐고 있는다(크기·위치는 그대로)
+	refs.spinButton, refs.spinStroke = actionButton(Hud.LAYOUT.spinBtn, "SPIN", COLORS.turquoise)
 	refs.guardButton = actionButton(Hud.LAYOUT.guard, "GUARD", COLORS.blue)
 	refs.dashButton = actionButton(Hud.LAYOUT.dash, "DASH", COLORS.cream)
 
@@ -405,10 +406,14 @@ function Hud.update(refs, state)
 		return
 	end
 	local me = state.me
+	-- 라운드마다 탈락 인원이 달라서 서버가 보내는 dangerCount 를 따른다(없으면 기존 값 2)
+	local danger = state.dangerCount or 2
+	local aliveCount = state.aliveCount or 0
+	local onboardStep = state.phase == "round" and me and me.onboardStep or nil
 	if me then
 		refs.coinValue.Text = formatCoins(me.coin)
 		refs.rankLabel.Text = string.format("%d / %d", me.rank, state.aliveCount)
-		refs.rankChip.BackgroundColor3 = (me.rank >= state.aliveCount - 1 and state.aliveCount > 2)
+		refs.rankChip.BackgroundColor3 = (danger > 0 and aliveCount > 2 and me.rank > aliveCount - danger)
 			and COLORS.red
 			or COLORS.turquoise
 		refs.gaugeFill.Size = UDim2.fromScale(math.clamp(me.gauge / Config.Spin.GaugeMax, 0, 1), 1)
@@ -417,6 +422,15 @@ function Hud.update(refs, state)
 		refs.tokenLabel.Text = string.format("◆ %d", me.tokens)
 		refs.spinButton.Text = me.gauge >= Config.Spin.GaugeMax and "SPIN!" or "SPIN"
 		refs.spinButton.BackgroundColor3 = me.gauge >= Config.Spin.GaugeMax and COLORS.yellow or COLORS.turquoise
+		-- 온보딩 10~25초: 스핀 버튼을 골드로 발광시킨다
+		local glow = onboardStep == "spin" and me.gauge >= Config.Spin.GaugeMax
+		if glow then
+			refs.spinButton.BackgroundColor3 = COLORS.gold
+		end
+		if refs.spinStroke then
+			refs.spinStroke.Thickness = glow and 5 or 3
+			refs.spinStroke.Color = glow and COLORS.gold or COLORS.ink
+		end
 		if me.golden then
 			refs.coinIcon.TextColor3 = COLORS.gold
 		else
@@ -430,9 +444,14 @@ function Hud.update(refs, state)
 	for i, row in ipairs(refs.boardRows) do
 		local entry = state.board and state.board[i]
 		if entry then
-			local tag = entry.isMe and "▸" or ""
+			local inDanger = danger > 0 and aliveCount > 2 and entry.rank > aliveCount - danger
+			local tag = (entry.isMe and "▸" or "") .. (inDanger and "▼" or "")
 			row.Text = string.format("%s %d. %s  %d", tag, entry.rank, entry.name, entry.coin)
-			row.TextColor3 = entry.isMe and COLORS.gold or COLORS.paper
+			if inDanger then
+				row.TextColor3 = COLORS.red
+			else
+				row.TextColor3 = entry.isMe and COLORS.gold or COLORS.paper
+			end
 			row.Visible = true
 		else
 			row.Text = ""
@@ -456,6 +475,12 @@ function Hud.update(refs, state)
 		refs.centerInfo.TextColor3 = COLORS.cream
 	elseif state.phase == "results" then
 		refs.centerInfo.Text = "MATCH OVER"
+		refs.centerInfo.TextColor3 = COLORS.gold
+	elseif onboardStep == "coins" then
+		refs.centerInfo.Text = "GRAB COINS"
+		refs.centerInfo.TextColor3 = COLORS.gold
+	elseif onboardStep == "spin" then
+		refs.centerInfo.Text = "TAP SPIN!"
 		refs.centerInfo.TextColor3 = COLORS.gold
 	else
 		refs.centerInfo.Text = ""

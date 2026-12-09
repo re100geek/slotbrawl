@@ -94,6 +94,10 @@ function Fx.new(refs)
 			self.say("RING OUT -3", Hud.COLORS.red, 0.9)
 		elseif kind == "blast" then
 			Hud.banner(refs, "BLAST!", 0.8, Hud.COLORS.red)
+		elseif kind == "onboard_coin" then
+			self.say("+" .. tostring(payload.amount or 1), Hud.COLORS.gold, 0.7)
+		elseif kind == "pity_spin" then
+			self.say("COMEBACK SPIN!", Hud.COLORS.gold, 1.4)
 		end
 	end
 
@@ -110,6 +114,8 @@ function Fx.new(refs)
 			Hud.banner(refs, string.format("%s\n%s", payload.text or "", payload.sub or ""), 3.0, Hud.COLORS.gold)
 		elseif kind == "lobby" then
 			Hud.banner(refs, string.format("%s\n%s", payload.text or "", payload.sub or ""), 1.6, Hud.COLORS.cream)
+		elseif kind == "onboard" then
+			Hud.banner(refs, string.format("%s", payload.text or ""), 2.0, Hud.COLORS.gold)
 		elseif kind == "event_warn" then
 			Hud.banner(refs, string.format("%s", payload.text or ""), 1.4, Hud.COLORS.yellow)
 		elseif kind == "event" then

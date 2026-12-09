@@ -3,7 +3,7 @@
 
 	서버 권위 RNG. 클라이언트는 결과와 연출용 정보만 받는다.
 	- 게이지가 차면 스핀(1.2초 연출, 그동안 공격 불가)
-	- 3릴 6심볼(별=와일드), 순위 구간에 따라 별 가중치 8/12/18%
+	- 3릴 6심볼(별=와일드), 순위 구간에 따라 별 가중치는 Config.Spin.StarWeight
 	- 별 2개 = 잭팟(골든 10초), 별 3개 = 메가 잭팟
 	- 결과 확인 후 리롤 토큰으로 릴 1개 다시 돌리기
 ]]
@@ -15,6 +15,7 @@ local SpinTable = require(Shared:WaitForChild("SpinTable"))
 
 local Roster = require(script.Parent:WaitForChild("Roster"))
 local Net = require(script.Parent:WaitForChild("Net"))
+local Telemetry = require(script.Parent:WaitForChild("Telemetry"))
 
 local SpinService = {}
 
@@ -128,7 +129,20 @@ function SpinService.spin(actor, opts)
 
 	local rank = Roster.rankOf(actor)
 	local aliveCount = Roster.aliveCount()
-	local starWeight = SpinTable.starWeightFor(rank > 0 and rank or aliveCount, aliveCount)
+	local effectiveRank = rank > 0 and rank or aliveCount
+	local starWeight = SpinTable.starWeightFor(effectiveRank, aliveCount)
+	local tier = SpinTable.tierFor(effectiveRank, aliveCount)
+
+	-- 확정 잭팟 판정: 온보딩 첫 스핀 > 하위권 천장 (둘 다 서버에서만 결정)
+	local forcedFirst = Config.Onboarding.Enabled
+		and Config.Onboarding.FirstSpinOutcome == "jackpot"
+		and not actor.isBot
+		and actor.onboard
+		and not actor.firstSpinDone
+	local pity = not forcedFirst
+		and tier == "low"
+		and actor.pityCount < Config.Spin.LowPityMaxPerMatch
+		and actor.nonJackpotSpins >= Config.Spin.LowPityThreshold
 
 	actor.gauge = 0
 	actor.spinUntil = now + Config.Spin.Windup
@@ -143,10 +157,53 @@ function SpinService.spin(actor, opts)
 		starWeight = starWeight,
 	}
 
-	local outcome = SpinTable.roll(rng, starWeight)
+	local outcome
+	if forcedFirst or pity then
+		local reels = { "star", "star", SpinTable.pickNormal(rng) }
+		outcome = SpinTable.evaluate(reels)
+		outcome.reels = reels
+	else
+		outcome = SpinTable.roll(rng, starWeight)
+	end
 	local pending = actor.pendingSpin
 	pending.reels = outcome.reels
 	pending.outcome = outcome
+
+	local isJackpot = outcome.kind == "jackpot" or outcome.kind == "mega"
+	if forcedFirst then
+		actor.firstSpinDone = true
+		-- 첫 판에서 천장이 또 터지는 이중 잭팟 방지
+		actor.pityCount = Config.Spin.LowPityMaxPerMatch
+		actor.nonJackpotSpins = 0
+		if actor.onboardStep ~= nil then
+			actor.onboardStep = "survive"
+		end
+		local seconds = now - actor.onboardStartedAt
+		Telemetry.record("onboarding_spin_time", {
+			userId = actor.player and actor.player.UserId or 0,
+			seconds = math.floor(seconds * 10 + 0.5) / 10,
+			withinTarget = seconds <= Config.Onboarding.SurvivePhaseAt,
+		}, actor.player)
+	elseif pity then
+		actor.pityCount = actor.pityCount + 1
+		actor.nonJackpotSpins = 0
+		Net.fire(actor.player, "Fx", { kind = "pity_spin" })
+	elseif isJackpot then
+		actor.nonJackpotSpins = 0
+	else
+		actor.nonJackpotSpins = actor.nonJackpotSpins + 1
+	end
+
+	Telemetry.record("spin_result_rank", {
+		userId = actor.player and actor.player.UserId or 0,
+		isBot = actor.isBot,
+		tier = tier,
+		rank = effectiveRank,
+		kind = outcome.kind,
+		symbol = outcome.symbol or "none",
+		pity = pity,
+		forcedFirst = forcedFirst,
+	}, actor.player)
 
 	SpinService.pushState(actor)
 	return true, outcome

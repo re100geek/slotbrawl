@@ -3,8 +3,10 @@
 
 	서버가 이 표만 보고 확률을 계산한다. 클라이언트는 표시용 문구/글리프만 쓴다.
 	- 심볼 5종: flame / speed / shield / magnet / bomb  (균등 가중치)
-	- 별(star): 와일드. 순위 구간에 따라 가중치가 달라진다(top 8% / mid 12% / low 18%).
+	- 별(star): 와일드. 순위 구간에 따라 가중치가 달라진다(수치는 Config.Spin.StarWeight).
 ]]
+
+local Config = require(script.Parent:WaitForChild("Config"))
 
 local SpinTable = {}
 
@@ -69,15 +71,8 @@ SpinTable.Symbols = {
 
 -- 랭크 구간: top(1~2위) / mid / low(하위 2명)
 function SpinTable.starWeightFor(rank, aliveCount)
-	if aliveCount <= 2 then
-		return 0.12
-	end
-	if rank <= 2 then
-		return 0.08
-	elseif rank >= aliveCount - 1 then
-		return 0.18
-	end
-	return 0.12
+	local weights = Config.Spin.StarWeight
+	return weights[SpinTable.tierFor(rank, aliveCount)]
 end
 
 function SpinTable.tierFor(rank, aliveCount)
@@ -116,6 +111,11 @@ local function pickFromOrder(rng)
 		index = #SpinTable.Order
 	end
 	return SpinTable.Order[index]
+end
+
+-- 일반 심볼 5종 중 균등 추첨 (별 제외). 천장·온보딩이 세 번째 릴을 채울 때 쓴다.
+function SpinTable.pickNormal(rng)
+	return pickFromOrder(rng)
 end
 
 -- 릴 1개: 별 확률만 starWeight, 나머지는 5종 균등.

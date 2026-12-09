@@ -19,6 +19,7 @@ local ArenaBuilder = require(ServerFolder:WaitForChild("ArenaBuilder"))
 local CombatService = require(ServerFolder:WaitForChild("CombatService"))
 local SpinService = require(ServerFolder:WaitForChild("SpinService"))
 local MatchService = require(ServerFolder:WaitForChild("MatchService"))
+local Telemetry = require(ServerFolder:WaitForChild("Telemetry"))
 
 Net.setup()
 ArenaBuilder.build()
@@ -54,7 +55,16 @@ for _, player in ipairs(Players:GetPlayers()) do
 end
 
 Players.PlayerRemoving:Connect(function(player)
-	Roster.removePlayer(player)
+	local actor = Roster.removePlayer(player)
+	-- 탈락(낙하) 후 라운드/정산 중에 나가면 이탈 계측. 늦게 들어온 관전자(eliminatedAt = 0)는 제외.
+	if actor and not actor.alive and actor.eliminatedAt > 0
+		and (Roster.phase == "round" or Roster.phase == "settle") then
+		Telemetry.record("elimination_quit", {
+			userId = player.UserId,
+			roundIndex = Roster.roundIndex,
+			secondsAfterElim = math.floor((Roster.now() - actor.eliminatedAt) * 10 + 0.5) / 10,
+		}, nil)
+	end
 	lastActionAt[player] = nil
 end)
 
