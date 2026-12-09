@@ -1,0 +1,117 @@
+{
+ "batch": 1,
+ "model": "google/gemini-3.1-flash-lite",
+ "usage": {
+  "prompt_tokens": 2075,
+  "completion_tokens": 860,
+  "total_tokens": 2935,
+  "cost": 0.00180875,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0.00180875,
+   "upstream_inference_prompt_cost": 0.00051875,
+   "upstream_inference_completions_cost": 0.00129
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 0,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "items": [
+  {
+   "id": "W9JYImC0FBg",
+   "genre": "tutorial-general",
+   "video_type": "devlog",
+   "core_loop": "",
+   "hook": "7일이라는 짧은 시간 내에 바이럴 게임을 만들겠다는 도전 선언",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [],
+   "key_claim": "7일이라는 제한된 시간 내에 게임 개발 과정을 압축하여 보여줌",
+   "numbers": [
+    "7일"
+   ],
+   "confidence": "low"
+  },
+  {
+   "id": "QzqewJTNbh0",
+   "genre": "tutorial-general",
+   "video_type": "devlog",
+   "core_loop": "",
+   "hook": "30일 안에 바이럴 게임을 만드는 것이 가능한지에 대한 질문",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [],
+   "key_claim": "30일이라는 기간을 설정하여 게임 개발의 가능성을 탐구함",
+   "numbers": [
+    "30일"
+   ],
+   "confidence": "low"
+  },
+  {
+   "id": "CxUPBHHTdoQ",
+   "genre": "pvp arena",
+   "video_type": "analysis-opinion",
+   "core_loop": "전투와 트롤링 메커니즘을 통해 진행하며 보상을 얻는 루프",
+   "hook": "500일간의 개발 기간과 로벅스 수익 극대화 및 알고리즘 분석 목표 제시",
+   "retention": [
+    "진행 시스템",
+    "전투 메커니즘",
+    "트롤링 메커니즘"
+   ],
+   "monetization": [
+    "game pass",
+    "ads"
+   ],
+   "growth_tactic": [
+    "알고리즘 분석",
+    "스폰서 광고",
+    "업데이트 주기 최적화"
+   ],
+   "key_claim": "게임 개발뿐만 아니라 마케팅, 광고, 알고리즘 분석이 바이럴 성공의 핵심임",
+   "numbers": [
+    "500일"
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "eRhFPgj8tc4",
+   "genre": "tutorial-general",
+   "video_type": "devlog",
+   "core_loop": "",
+   "hook": "이전 바이럴 게임의 실패를 인정하고 더 나은 게임을 만들겠다는 선언",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [
+    "디스코드 커뮤니티"
+   ],
+   "key_claim": "실패한 게임의 경험을 바탕으로 개선된 게임을 제작하는 과정의 중요성",
+   "numbers": [],
+   "confidence": "medium"
+  },
+  {
+   "id": "1fXK4BM_bAE",
+   "genre": "tutorial-general",
+   "video_type": "devlog",
+   "core_loop": "",
+   "hook": "700일이라는 긴 개발 기간을 강조하며 전체 과정을 영화처럼 보여줌",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [
+    "디스코드 커뮤니티"
+   ],
+   "key_claim": "장기간의 개발 과정을 통해 완성도 높은 게임을 제작함",
+   "numbers": [
+    "700일"
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

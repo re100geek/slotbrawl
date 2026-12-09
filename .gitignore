@@ -15,5 +15,14 @@ tools/bin/rojo.zip
 __pycache__/
 *.pyc
 
+# research raw dumps (large, third-party text; regenerate with docs/research scripts)
+docs/research/corpus.jsonl
+docs/research/candidates.json
+docs/research/selected.json
+docs/research/meta.jsonl
+docs/research/meta_html.jsonl
+docs/research/analysis_set.json
+docs/research/digest_top200.md
+
 # editor / OS
 .DS_Store

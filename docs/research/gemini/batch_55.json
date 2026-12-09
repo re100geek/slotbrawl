@@ -1,0 +1,96 @@
+{
+ "batch": 55,
+ "model": "google/gemini-3.1-flash-lite",
+ "usage": {
+  "prompt_tokens": 1654,
+  "completion_tokens": 668,
+  "total_tokens": 2322,
+  "cost": 0.0014155,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0.0014155,
+   "upstream_inference_prompt_cost": 0.0004135,
+   "upstream_inference_completions_cost": 0.001002
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 0,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "items": [
+  {
+   "id": "---CLfBUL4k",
+   "genre": "tutorial-general",
+   "video_type": "earnings-report",
+   "core_loop": "",
+   "hook": "금액 공개 (5.9M 로벅스 DevEx 과정 공개)",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [],
+   "key_claim": "소규모 개발자도 DevEx를 통해 상당한 수익을 창출할 수 있다.",
+   "numbers": [
+    "5.9M 로벅스"
+   ],
+   "confidence": "medium"
+  },
+  {
+   "id": "AYVG3WN8KLY",
+   "genre": "tutorial-general",
+   "video_type": "tutorial",
+   "core_loop": "",
+   "hook": "",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [],
+   "key_claim": "BodyGyro를 사용하여 로블록스 내 객체의 회전을 제어하는 방법.",
+   "numbers": [],
+   "confidence": "high"
+  },
+  {
+   "id": "_IzF5ybL_RQ",
+   "genre": "tutorial-general",
+   "video_type": "tutorial",
+   "core_loop": "",
+   "hook": "",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [],
+   "key_claim": "Blender에서 애니메이션을 제작하고 로블록스 스튜디오로 가져오는 전체 워크플로우.",
+   "numbers": [],
+   "confidence": "high"
+  },
+  {
+   "id": "36qoz_pQ6gA",
+   "genre": "tutorial-general",
+   "video_type": "tutorial",
+   "core_loop": "",
+   "hook": "",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [],
+   "key_claim": "Z-fighting 감소, 조명 및 모델 최적화를 통해 게임 성능을 개선할 수 있다.",
+   "numbers": [],
+   "confidence": "high"
+  },
+  {
+   "id": "Bg3grom0km8",
+   "genre": "tutorial-general",
+   "video_type": "tutorial",
+   "core_loop": "",
+   "hook": "실패 예고 (고성능 PC에서도 발생하는 로블록스 스튜디오 렉 문제)",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [],
+   "key_claim": "그래픽 API 설정을 DirectX11에서 DirectX12, OpenGL, Vulkan으로 변경하여 FPS를 최적화할 수 있다.",
+   "numbers": [],
+   "confidence": "high"
+  }
+ ]
+}

@@ -1,0 +1,217 @@
+{
+ "batch": 0,
+ "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+ "usage": {
+  "prompt_tokens": 2747,
+  "completion_tokens": 2989,
+  "total_tokens": 5736,
+  "cost": 0,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0,
+   "upstream_inference_prompt_cost": 0,
+   "upstream_inference_completions_cost": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 1446,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "items": [
+  {
+   "id": "zW0VdnOqxMk",
+   "genre": "로블록스 수익화/개발",
+   "video_type": "earnings-report",
+   "core_loop": "두 가지 쉬운 방법으로 3일 만에 230만 로벅스 획득",
+   "hook": "2.3M 로벅스 3일 만에 벌기",
+   "retention": [
+    "타임스탬프별 단계별 설명",
+    "실제 통계 공개",
+    "학습 방법 안내"
+   ],
+   "monetization": [
+    "로벅스 직접 수익",
+    "탤런트 허브 활용",
+    "디스코드 커뮤니티"
+   ],
+   "growth_tactic": [
+    "유튜브 튜토리얼 형식",
+    "디스코드 홍보",
+    "탤런트 허브 링크"
+   ],
+   "key_claim": "두 가지 간단한 방법만으로 단기간 큰 로벅스 수익 가능",
+   "numbers": [
+    "2.3M 로벅스",
+    "3일"
+   ],
+   "confidence": "high"
+  },
+  {
+   "id": "xHpOzg1tIT8",
+   "genre": "공포",
+   "video_type": "devlog",
+   "core_loop": "1시간 동안 무료 에셋만으로 공포 맵·메커니즘·사운드·무기 구현 후 배포",
+   "hook": "1시간 무료 에셋만으로 공포 게임 만들기",
+   "retention": [
+    "타임리미트 챌린지",
+    "단계별 빌드 과정",
+    "최종 플레이테스트 공개"
+   ],
+   "monetization": [],
+   "growth_tactic": [
+    "디스코드 커뮤니티 유도",
+    "게임 링크로 직접 플레이 유도",
+    "챌린지 포맷으로 시청자 흥미 유발"
+   ],
+   "key_claim": "무료 에셋만으로도 1시간 내 플레이 가능한 공포 게임 제작 가능",
+   "numbers": [
+    "1시간"
+   ],
+   "confidence": "medium"
+  },
+  {
+   "id": "Cc7HT3uNjeQ",
+   "genre": "타워/머지/크레이트",
+   "video_type": "success-story",
+   "core_loop": "타워 건설·드랍퍼·머지 시스템·버튼 UI·글로벌 경제·크레이트 시스템 구축",
+   "hook": "AI 없이 바이럴 게임 만들기",
+   "retention": [
+    "도전 선언",
+    "기능별 점진적 구현",
+    "최종 폴리싱 공개"
+   ],
+   "monetization": [
+    "게임패스·크레이트 수익화 가능성"
+   ],
+   "growth_tactic": [
+    "디스코드 커뮤니티",
+    "음악 앨범 크로스 프로모션",
+    "애니메이션 스킷 협업"
+   ],
+   "key_claim": "AI 도움 없이도 바이럴급 게임 완성 가능",
+   "numbers": [],
+   "confidence": "medium"
+  },
+  {
+   "id": "OfObWnrucRY",
+   "genre": "액션/비트엠업",
+   "video_type": "tutorial",
+   "core_loop": "AI 프롬프트 반복·플레이테스트·코드 정리·최종 프롬프트로 게임 완성",
+   "hook": "오직 AI만으로 바이럴 게임 전체 과정 공개",
+   "retention": [
+    "연구·프롬프트 단계별 시연",
+    "다중 플레이테스트",
+    "최종 결과 공개"
+   ],
+   "monetization": [],
+   "growth_tactic": [
+    "ForgeGUI 도구 소개",
+    "디스코드 커뮤니티",
+    "AI 워크플로우 공유"
+   ],
+   "key_claim": "AI만으로도 바이럴 로블록스 게임을 엔드투엔드 제작 가능",
+   "numbers": [],
+   "confidence": "medium"
+  },
+  {
+   "id": "4ojmHWn_rxY",
+   "genre": "일반 개발",
+   "video_type": "tutorial",
+   "core_loop": "클로드 AI를 활용해 스크립트·빌드·테스트 전 과정 수행",
+   "hook": "클로드로 로블록스 게임 만들기",
+   "retention": [
+    "단계별 가이드",
+    "팁 중간 삽입",
+    "완성 게임 링크 제공"
+   ],
+   "monetization": [],
+   "growth_tactic": [
+    "ForgeGUI 링크",
+    "디스코드 커뮤니티",
+    "로블록스 프로필 홍보"
+   ],
+   "key_claim": "클로드 AI가 로블록스 게임 개발을 크게 단순화함",
+   "numbers": [],
+   "confidence": "medium"
+  },
+  {
+   "id": "W9JYImC0FBg",
+   "genre": "미정",
+   "video_type": "devlog",
+   "core_loop": "아이디어 구상→코딩→결과 확인→다음 날 개선 반복 7일",
+   "hook": "7일 만에 바이럴 게임 만들기",
+   "retention": [
+    "일일 진행 상황",
+    "결과 공개",
+    "에셋 스토어 홍보"
+   ],
+   "monetization": [
+    "에셋 스토어 제휴 링크"
+   ],
+   "growth_tactic": [
+    "에셋 스토어 홍보",
+    "디스코드 커뮤니티",
+    "구독 유도 CTA"
+   ],
+   "key_claim": "집중 7일 개발로 바이럴 게임 출시 가능",
+   "numbers": [
+    "7일"
+   ],
+   "confidence": "medium"
+  },
+  {
+   "id": "QzqewJTNbh0",
+   "genre": "미정",
+   "video_type": "analysis-opinion",
+   "core_loop": "30일 동안 게임 개발·테스트·출시 전 과정 기록",
+   "hook": "30일 안에 바이럴 게임 가능한가?",
+   "retention": [
+    "진행 업데이트",
+    "최종 결론"
+   ],
+   "monetization": [],
+   "growth_tactic": [
+    "디스코드 커뮤니티",
+    "게임 링크 공유"
+   ],
+   "key_claim": "30일 개발만으로 바이럴 달성 여부 실험",
+   "numbers": [
+    "30일"
+   ],
+   "confidence": "low"
+  },
+  {
+   "id": "CxUPBHHTdoQ",
+   "genre": "시뮬레이션/타이쿤",
+   "video_type": "success-story",
+   "core_loop": "500일 개발·스크립팅·전투·트롤링·진행시스템·최적화·출시·광고·분석·알고리즘 공략",
+   "hook": "500일 개발 끝에 알고리즘까지 파헤치다",
+   "retention": [
+    "전체 여정 공개",
+    "애널리틱스 심층 분석",
+    "광고·알고리즘 실험"
+   ],
+   "monetization": [
+    "로벅스 수익",
+    "광고비 지출"
+   ],
+   "growth_tactic": [
+    "알고리즘 테스트",
+    "유료 광고",
+    "커뮤니티 기프트 코드"
+   ],
+   "key_claim": "장기 개발과 데이터 기반 마케팅으로 로블록스 추천 알고리즘 공략 가능",
+   "numbers": [
+    "500일"
+   ],
+   "confidence": "medium"
+  }
+ ]
+}

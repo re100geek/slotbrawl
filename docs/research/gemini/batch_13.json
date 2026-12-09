@@ -1,0 +1,105 @@
+{
+ "batch": 13,
+ "model": "google/gemini-3.1-flash-lite",
+ "usage": {
+  "prompt_tokens": 2385,
+  "completion_tokens": 832,
+  "total_tokens": 3217,
+  "cost": 0.00184425,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0.00184425,
+   "upstream_inference_prompt_cost": 0.00059625,
+   "upstream_inference_completions_cost": 0.001248
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 0,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "items": [
+  {
+   "id": "aLO0RbOuvuE",
+   "genre": "tutorial-general",
+   "video_type": "tutorial",
+   "core_loop": "",
+   "hook": "7일 만에 게임을 개발할 수 있다는 시스템을 제시하며 초보자가 겪는 3가지 실수를 언급함",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [
+    "디스코드 커뮤니티",
+    "Patreon"
+   ],
+   "key_claim": "완벽한 학습보다는 필요한 기능 위주로 AI와 무료 모델을 활용해 빠르게 결과물을 만드는 것이 중요하다.",
+   "numbers": [],
+   "confidence": "medium"
+  },
+  {
+   "id": "3GZ8yPFjpMg",
+   "genre": "tutorial-general",
+   "video_type": "tutorial",
+   "core_loop": "",
+   "hook": "2026년 로블록스 개발을 시작하려는 초보자를 위한 로드맵 제시",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [
+    "디스코드 커뮤니티"
+   ],
+   "key_claim": "로블록스 스튜디오의 기본 구조와 루아(Lua) 언어의 기초를 이해하는 것이 개발의 첫걸음이다.",
+   "numbers": [],
+   "confidence": "medium"
+  },
+  {
+   "id": "LWL5QUdSQiA",
+   "genre": "tutorial-general",
+   "video_type": "tutorial",
+   "core_loop": "",
+   "hook": "21분이라는 짧은 시간 안에 로블록스 루아의 모든 문법을 압축해서 전달하겠다고 선언",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [],
+   "key_claim": "프로그래밍 언어의 핵심 문법(변수, 함수, 루프 등)을 빠르게 익히는 것이 개발의 기초다.",
+   "numbers": [],
+   "confidence": "medium"
+  },
+  {
+   "id": "UE_4mNwcXco",
+   "genre": "tutorial-general",
+   "video_type": "tutorial",
+   "core_loop": "코인 시스템을 구현하고 채굴 게임을 만드는 과정",
+   "hook": "7일이라는 시간 제한을 두고 로블록스 스크립팅을 독학하는 챌린지",
+   "retention": [],
+   "monetization": [],
+   "growth_tactic": [
+    "디스코드 커뮤니티"
+   ],
+   "key_claim": "전문적인 코딩 강의를 활용해 실습 위주로 학습하면 단기간에 게임 개발 역량을 키울 수 있다.",
+   "numbers": [],
+   "confidence": "medium"
+  },
+  {
+   "id": "_-LugzuCA38",
+   "genre": "tutorial-general",
+   "video_type": "analysis-opinion",
+   "core_loop": "",
+   "hook": "99%의 로블록스 개발자가 실패하는 이유를 분석하겠다고 예고",
+   "retention": [],
+   "monetization": [
+    "assets"
+   ],
+   "growth_tactic": [
+    "디스코드 커뮤니티"
+   ],
+   "key_claim": "튜토리얼 지옥에서 벗어나고, 자신의 꿈에만 매몰되지 않으며, 동기부여보다 규율을 지키는 것이 성공의 핵심이다.",
+   "numbers": [],
+   "confidence": "medium"
+  }
+ ]
+}

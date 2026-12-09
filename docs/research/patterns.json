@@ -1,0 +1,186 @@
+{
+ "리텐션/재방문": {
+  "all": 16,
+  "high": 0,
+  "mid": 4,
+  "low": 12,
+  "high_rate": 0.0,
+  "low_rate": 3.5
+ },
+ "첫 경험/온보딩": {
+  "all": 118,
+  "high": 9,
+  "mid": 20,
+  "low": 89,
+  "high_rate": 10.8,
+  "low_rate": 26.2
+ },
+ "코어 루프": {
+  "all": 13,
+  "high": 2,
+  "mid": 3,
+  "low": 8,
+  "high_rate": 2.4,
+  "low_rate": 2.4
+ },
+ "업데이트/콘텐츠 주기": {
+  "all": 44,
+  "high": 4,
+  "mid": 11,
+  "low": 29,
+  "high_rate": 4.8,
+  "low_rate": 8.5
+ },
+ "수익화-게임패스": {
+  "all": 23,
+  "high": 2,
+  "mid": 6,
+  "low": 15,
+  "high_rate": 2.4,
+  "low_rate": 4.4
+ },
+ "수익화-개발자상품": {
+  "all": 10,
+  "high": 1,
+  "mid": 2,
+  "low": 7,
+  "high_rate": 1.2,
+  "low_rate": 2.1
+ },
+ "수익화-코스메틱": {
+  "all": 5,
+  "high": 0,
+  "mid": 2,
+  "low": 3,
+  "high_rate": 0.0,
+  "low_rate": 0.9
+ },
+ "수익화-프리미엄/지급": {
+  "all": 2,
+  "high": 0,
+  "mid": 0,
+  "low": 2,
+  "high_rate": 0.0,
+  "low_rate": 0.6
+ },
+ "알고리즘/발견": {
+  "all": 31,
+  "high": 2,
+  "mid": 1,
+  "low": 28,
+  "high_rate": 2.4,
+  "low_rate": 8.2
+ },
+ "썸네일/CTR": {
+  "all": 38,
+  "high": 3,
+  "mid": 6,
+  "low": 29,
+  "high_rate": 3.6,
+  "low_rate": 8.5
+ },
+ "쇼츠/틱톡": {
+  "all": 24,
+  "high": 9,
+  "mid": 4,
+  "low": 11,
+  "high_rate": 10.8,
+  "low_rate": 3.2
+ },
+ "스폰서 광고": {
+  "all": 23,
+  "high": 5,
+  "mid": 5,
+  "low": 13,
+  "high_rate": 6.0,
+  "low_rate": 3.8
+ },
+ "디스코드 커뮤니티": {
+  "all": 308,
+  "high": 48,
+  "mid": 63,
+  "low": 197,
+  "high_rate": 57.8,
+  "low_rate": 57.9
+ },
+ "플레이 테스트/피드백": {
+  "all": 20,
+  "high": 0,
+  "mid": 4,
+  "low": 16,
+  "high_rate": 0.0,
+  "low_rate": 4.7
+ },
+ "운/확률 요소": {
+  "all": 42,
+  "high": 4,
+  "mid": 7,
+  "low": 31,
+  "high_rate": 4.8,
+  "low_rate": 9.1
+ },
+ "경쟁/PvP": {
+  "all": 31,
+  "high": 8,
+  "mid": 5,
+  "low": 18,
+  "high_rate": 9.6,
+  "low_rate": 5.3
+ },
+ "성장/리버스": {
+  "all": 11,
+  "high": 1,
+  "mid": 1,
+  "low": 9,
+  "high_rate": 1.2,
+  "low_rate": 2.6
+ },
+ "AI 활용": {
+  "all": 62,
+  "high": 5,
+  "mid": 14,
+  "low": 43,
+  "high_rate": 6.0,
+  "low_rate": 12.6
+ },
+ "모바일 최적화": {
+  "all": 33,
+  "high": 4,
+  "mid": 8,
+  "low": 21,
+  "high_rate": 4.8,
+  "low_rate": 6.2
+ },
+ "첫 60초/훅": {
+  "all": 83,
+  "high": 12,
+  "mid": 12,
+  "low": 59,
+  "high_rate": 14.5,
+  "low_rate": 17.4
+ },
+ "실패/교훈": {
+  "all": 30,
+  "high": 5,
+  "mid": 5,
+  "low": 20,
+  "high_rate": 6.0,
+  "low_rate": 5.9
+ },
+ "수익 공개": {
+  "all": 56,
+  "high": 12,
+  "mid": 5,
+  "low": 39,
+  "high_rate": 14.5,
+  "low_rate": 11.5
+ },
+ "개발 기간": {
+  "all": 117,
+  "high": 20,
+  "mid": 34,
+  "low": 63,
+  "high_rate": 24.1,
+  "low_rate": 18.5
+ }
+}
