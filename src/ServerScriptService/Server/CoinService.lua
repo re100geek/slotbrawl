@@ -77,14 +77,10 @@ function CoinService.reset()
 	CoinService.spawnClock = 0
 end
 
--- 스타터 코인 배치(스펙 3.3): 패드 전방 1개는 2스터드 앞, 나머지는 5스터드 좌우
-local STARTER_AHEAD = 2
-local STARTER_SIDE = 5
-
 -- 중앙 머신 주변 고리. 줄어든 바닥 밖으로 나가지 않도록 바깥 반경을 클램프한다.
 function CoinService.machineDropPosition()
 	local minR = Config.Coin.MachineDropMinRadius
-	local maxR = math.max(minR, math.min(Config.Coin.MachineDropMaxRadius, ArenaBuilder.radius - 3))
+	local maxR = math.max(minR, math.min(Config.Coin.MachineDropMaxRadius, ArenaBuilder.radius - Config.Coin.MachineDropEdgeMargin))
 	local angle = math.random() * math.pi * 2
 	-- 면적 균등 분포
 	local distance = math.sqrt(minR * minR + math.random() * (maxR * maxR - minR * minR))
@@ -104,41 +100,32 @@ function CoinService.spawnField(count)
 	return spawned
 end
 
--- 온보딩 플레이어 앞(중앙 방향)에 스타터 코인을 놓는다. 최대 StarterCoins 개.
-function CoinService.spawnStarter(actor)
-	local pos = Roster.position(actor)
+-- 온보딩 플레이어 전용 스타터 코인. 캐릭터 로딩과 무관하게 패드 좌표(origin)를 직접 받는다.
+-- 필드 코인 상한 안에서만 놓고, 주인만 주울 수 있어 다른 참가자가 가로채지 못한다.
+function CoinService.spawnStarter(actor, origin)
+	local pos = origin
 	local toCenter = Vector3.new(-pos.X, 0, -pos.Z)
 	local forward = toCenter.Magnitude > 0.01 and toCenter.Unit or Vector3.new(0, 0, 1)
 	local side = Vector3.new(-forward.Z, 0, forward.X)
 	local y = Config.Arena.FloorY + 1.6
 	local base = Vector3.new(pos.X, y, pos.Z)
+	local ahead = Config.Onboarding.StarterAhead
+	local sideStep = Config.Onboarding.StarterSide
 	local offsets = {
-		forward * STARTER_AHEAD,
-		forward * STARTER_AHEAD + side * STARTER_SIDE,
-		forward * STARTER_AHEAD - side * STARTER_SIDE,
+		forward * ahead,
+		forward * ahead + side * sideStep,
+		forward * ahead - side * sideStep,
 	}
 	local placed = 0
 	for i = 1, math.min(Config.Onboarding.StarterCoins, #offsets) do
-		makeCoin(base + offsets[i], Config.Coin.Value, 999, "starter")
+		if #CoinService.coins >= Config.Coin.MaxFieldCoins then
+			break
+		end
+		local entry = makeCoin(base + offsets[i], Config.Coin.Value, Config.Onboarding.StarterLifetime, "starter")
+		entry.owner = actor
 		placed = placed + 1
 	end
 	return placed
-end
-
--- 피격당한 쪽이 떨군 코인 (히트한 지점 주변에 흩뿌린다)
-function CoinService.drop(position, count)
-	local dropped = 0
-	for i = 1, count do
-		if #CoinService.coins >= Config.Coin.MaxFieldCoins + Config.Coin.MaxDropCoins then
-			break
-		end
-		local angle = math.random() * math.pi * 2
-		local distance = 2.5 + math.random() * 4
-		local pos = position + Vector3.new(math.cos(angle) * distance, 1.4, math.sin(angle) * distance)
-		makeCoin(pos, 1, Config.Coin.DropLifetime, "drop")
-		dropped = dropped + 1
-	end
-	return dropped
 end
 
 function CoinService.count()
@@ -159,7 +146,9 @@ local function pickupRadiusFor(actor, now)
 	local magnet = stats.magnet > 0 and stats.magnet or 1
 	local radius = Config.Coin.PickupRadius * magnet
 	if inOnboardWindow(actor, now) then
-		radius = math.max(radius, Config.Onboarding.AutoPickupRadius)
+		-- 줍기 반경이 AutoPickupDuration 동안 서서히 AutoPickupRadius 까지 넓어진다(무입력 자동 흡수)
+		local t = math.clamp((now - Roster.roundStartedAt) / Config.Onboarding.AutoPickupDuration, 0, 1)
+		radius = math.max(radius, radius + (Config.Onboarding.AutoPickupRadius - radius) * t)
 	end
 	return radius
 end
@@ -185,11 +174,10 @@ function CoinService.update(dt)
 			local taken = false
 			for _, actor in ipairs(actors) do
 				local distance = (Roster.position(actor) - entry.base).Magnitude
-				if distance <= pickupRadiusFor(actor, now) then
+				if (entry.owner == nil or entry.owner == actor) and distance <= pickupRadiusFor(actor, now) then
 					local gained = Roster.gain(actor, entry.value, "pickup")
 					actor.gauge = math.min(Config.Spin.GaugeMax, actor.gauge + Config.Coin.SpinChargeOnPickup)
-					if inOnboardWindow(actor, now) and not actor.onboardCoinFx then
-						actor.onboardCoinFx = true
+					if entry.kind == "starter" and inOnboardWindow(actor, now) then
 						Net.fire(actor.player, "Fx", { kind = "onboard_coin", amount = gained })
 					end
 					if entry.part then

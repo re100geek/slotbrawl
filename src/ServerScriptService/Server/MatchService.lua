@@ -148,8 +148,10 @@ function MatchService.startRound(index)
 	ArenaBuilder.setRoundRadius(index)
 
 	local alive = Roster.aliveActors()
+	local pads = {}
 	for i, actor in ipairs(alive) do
-		teleport(actor, ArenaBuilder.spawnPosition(i))
+		pads[actor] = ArenaBuilder.spawnPosition(i)
+		teleport(actor, pads[actor])
 	end
 	Roster.dangerCount = eliminateCount(index, #alive)
 	syncRoster(Roster.now())
@@ -165,7 +167,7 @@ function MatchService.startRound(index)
 					actor.onboard = true
 					actor.onboardStep = "coins"
 					actor.onboardStartedAt = Roster.now()
-					starters = starters + CoinService.spawnStarter(actor)
+					starters = starters + CoinService.spawnStarter(actor, pads[actor])
 				end
 			end
 		end
@@ -225,6 +227,13 @@ function MatchService.applyElimination()
 	local round1 = MatchService.roundIndex == 1
 	if round1 then
 		Roster.ranks(true)
+		-- 정산 중 이탈로 이미 줄었을 수 있으니, 실제로 살아 있고 탈락 대상이 아닌 인원만 센다
+		local survivors = 0
+		for _, other in ipairs(Roster.aliveActors()) do
+			if not doomedSet[other] then
+				survivors = survivors + 1
+			end
+		end
 		for _, actor in ipairs(MatchService.round1Humans) do
 			if Roster.actors[actor.id] == actor then
 				Telemetry.record("round1_complete", {
@@ -232,9 +241,11 @@ function MatchService.applyElimination()
 					survived = not doomedSet[actor] and actor.alive,
 					rank = actor.rank,
 					coin = actor.coin,
-					aliveCount = Roster.aliveCount() - #doomed,
+					aliveCount = survivors,
 				}, actor.player)
 			end
+			-- 온보딩은 R1 한정: 이후 라운드에서 확정 잭팟이 새지 않게 끈다
+			actor.onboard = false
 			actor.onboardStep = nil
 		end
 	end
@@ -291,7 +302,7 @@ function MatchService.startLobby()
 	Net.fireAll("Announce", {
 		kind = "lobby",
 		text = "SLOTBRAWL",
-		sub = string.format("%d FIGHT FOR COINS. LOWEST FALLS.", Config.Match.MaxActors),
+		sub = "FIGHT FOR COINS. DON'T FINISH LAST.",
 	})
 end
 
@@ -315,7 +326,7 @@ local function updateOnboarding()
 				actor.onboardStep = "survive"
 				if not actor.onboardBanner then
 					actor.onboardBanner = true
-					Net.fire(actor.player, "Announce", { kind = "onboard", text = "OUTLAST THE DROP" })
+					Net.fire(actor.player, "Announce", { kind = "onboard", text = "STAY ABOVE THE LINE!" })
 				end
 			end
 		end

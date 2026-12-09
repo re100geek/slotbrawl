@@ -141,17 +141,8 @@ function CombatService.applyHit(attacker, victim, isFinal)
 		if perfect then
 			attacker.stunUntil = now + Config.Combat.StunTime
 			attacker.attackReadyAt = now + Config.Combat.StunTime
-			-- 공격자 코인에서 먼저 이전하고, 모자란 만큼만 보전한다(공격자 0코인 예외).
-			local moved = Roster.transfer(
-				attacker,
-				victim,
-				math.min(attacker.coin, Config.Combat.PerfectGuardCoins),
-				"perfect_guard"
-			)
-			local shortfall = Config.Combat.PerfectGuardCoins - moved
-			if shortfall > 0 then
-				Roster.gain(victim, shortfall, "perfect_guard")
-			end
+			-- 공격자 코인에서만 이전한다. 0코인 공격자는 이전 없이 스턴·게이지·토큰만 준다(코인 발행 금지).
+			local moved = Roster.transfer(attacker, victim, Config.Combat.PerfectGuardCoins, "perfect_guard")
 			victim.perfectGuards = (victim.perfectGuards or 0) + 1
 			SpinService.charge(victim, Config.Spin.Charge.perfectGuard)
 			SpinService.grantToken(victim, "perfect_guard")
@@ -159,6 +150,7 @@ function CombatService.applyHit(attacker, victim, isFinal)
 				kind = "perfect",
 				attacker = attacker.id,
 				victim = victim.id,
+				coins = moved,
 				position = { pos.X, pos.Y, pos.Z },
 			})
 			return "perfect"

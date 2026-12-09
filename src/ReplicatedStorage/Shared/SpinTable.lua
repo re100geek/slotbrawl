@@ -118,6 +118,14 @@ function SpinTable.pickNormal(rng)
 	return pickFromOrder(rng)
 end
 
+-- 확정 잭팟(천장·온보딩)용 릴: 별 2개 + 일반 심볼 1개, 별 위치는 무작위로 섞는다.
+function SpinTable.jackpotReels(rng)
+	local reels = { "star", "star", "star" }
+	local slot = math.min(3, math.floor(rng:NextNumber() * 3) + 1)
+	reels[slot] = pickFromOrder(rng)
+	return reels
+end
+
 -- 릴 1개: 별 확률만 starWeight, 나머지는 5종 균등.
 function SpinTable.rollReel(rng, starWeight)
 	if rng:NextNumber() < starWeight then

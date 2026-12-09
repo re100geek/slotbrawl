@@ -63,7 +63,7 @@ Players.PlayerRemoving:Connect(function(player)
 			userId = player.UserId,
 			roundIndex = Roster.roundIndex,
 			secondsAfterElim = math.floor((Roster.now() - actor.eliminatedAt) * 10 + 0.5) / 10,
-		}, nil)
+		}, player)
 	end
 	lastActionAt[player] = nil
 end)

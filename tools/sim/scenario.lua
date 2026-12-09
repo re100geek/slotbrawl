@@ -211,7 +211,7 @@ CombatService.guard(a1, true)
 GAME.step(0.05)
 local result = CombatService.applyHit(dummy, a1, false)
 check("C10 퍼펙트 가드 판정", result == "perfect", result)
-check("C11 퍼펙트 가드 코인 +2", a1.coin == 7, a1.coin)
+check("C11 0코인 공격자에게서는 코인이 이전되지 않는다 (신규 발행 없음)", a1.coin == 5 and dummy.coin == 0, a1.coin)
 check("C12 퍼펙트 가드 리롤 토큰", a1.tokens == 1, a1.tokens)
 check("C13 퍼펙트 가드 게이지 +20", a1.gauge >= Config.Spin.Charge.perfectGuard - 0.001, a1.gauge)
 check("C14 공격자 경직", dummy.stunUntil > Roster.now())
@@ -339,7 +339,7 @@ local coinsBefore = spinner.coin
 stepSpin(Config.Spin.Windup + 0.05)
 check("E12 잭팟 → 골든 모드", spinner.goldenUntil > Roster.now())
 check("E13 골든 → 게이지 +50", spinner.gauge >= 48, spinner.gauge)
-Roster.gain(spinner, 1, "test")
+Roster.gain(spinner, 1, "pickup")
 check("E14 골든 → 코인 획득 2배", spinner.coin - coinsBefore == 2, spinner.coin - coinsBefore)
 
 -- 리롤 토큰
@@ -671,11 +671,14 @@ do
 	end
 	local fxBefore = countFire("Fx", "Tester1", "pity_spin")
 	local third = spinOnce(a1)
+	local toastAtSpin = countFire("Fx", "Tester1", "pity_spin") == fxBefore -- 릴이 멈추기 전에는 토스트 없음
+	GAME.step(Config.Spin.Windup + 0.05)
+	SpinService.update(0.02)
 	local pityEvent = Telemetry.last("spin_result_rank")
 	check("G10 하위권 비-잭팟 2연속 뒤 3번째 스핀은 잭팟 확정",
 		isJackpot(third) and a1.pityCount == 1 and a1.nonJackpotSpins == 0 and pityEvent.data.pity == true,
 		third and third.kind)
-	check("G11 천장 발동 시 pity_spin Fx 전송", countFire("Fx", "Tester1", "pity_spin") == fxBefore + 1)
+	check("G11 pity_spin Fx 는 릴 결과 시점에 1회 전송", toastAtSpin and countFire("Fx", "Tester1", "pity_spin") == fxBefore + 1)
 
 	guard = 0
 	while a1.nonJackpotSpins < Config.Spin.LowPityThreshold and guard < 500 do
@@ -714,11 +717,47 @@ do
 	MatchService.startLobby()
 	local lobbyFire = lastFire("Announce")
 	check("G15 로비 부제 한 문장", lobbyFire ~= nil and lobbyFire.args[1].kind == "lobby"
-		and lobbyFire.args[1].sub == "8 FIGHT FOR COINS. LOWEST FALLS.", lobbyFire and lobbyFire.args[1].sub)
+		and lobbyFire.args[1].sub == "FIGHT FOR COINS. DON'T FINISH LAST.", lobbyFire and lobbyFire.args[1].sub)
 
 	MatchService.beginMatch()
 	check("G16 R1 시작 코인 4개 (스타터 3 + 중앙 1)", CoinService.count() == Config.Coin.RoundStartCoins
 		and countKind("starter") == Config.Onboarding.StarterCoins, CoinService.count())
+	-- 스타터 코인: 패드 근처, 주인 전용, 필드 상한 준수
+	local pad = Roster.position(a3)
+	local nearPad, owned = true, true
+	local sample
+	for _, entry in ipairs(CoinService.coins) do
+		if entry.kind == "starter" then
+			sample = sample or entry
+			if (Vector3.new(entry.base.X, pad.Y, entry.base.Z) - pad).Magnitude > 8 then
+				nearPad = false
+			end
+			if entry.owner ~= a3 then
+				owned = false
+			end
+		end
+	end
+	check("G16a 스타터 코인은 내 패드 앞에 놓인다", nearPad and sample ~= nil)
+	place(p1, Vector3.new(sample.base.X, 3, sample.base.Z))
+	CoinService.update(0.05)
+	local stillThere = false
+	for _, entry in ipairs(CoinService.coins) do
+		if entry == sample then
+			stillThere = true
+		end
+	end
+	place(p1, Vector3.new(40, 3, 0))
+	check("G16b 스타터 코인은 주인만 줍는다", owned and stillThere and a1.coin < 1000)
+	local before = CoinService.count()
+	for _ = 1, 5 do
+		CoinService.spawnStarter(a3, pad)
+	end
+	check("G16c 스타터 코인도 필드 상한 10 준수", CoinService.count() <= Config.Coin.MaxFieldCoins and CoinService.count() >= before,
+		CoinService.count())
+	CoinService.reset()
+	CoinService.spawnStarter(a3, pad)
+	CoinService.spawnField(Config.Coin.RoundStartCoins - Config.Onboarding.StarterCoins)
+
 	check("G17 단계 coins + 위험 인원 1 (R1)", a3.onboardStep == "coins" and Roster.snapshot(p3).me.onboardStep == "coins"
 		and Roster.snapshot(p3).dangerCount == 1)
 	check("G18 3번째 매치 계측", findEvent("match3_retained", function(d)
@@ -744,11 +783,11 @@ do
 	for _, entry in ipairs(G.FIRE_LOG) do
 		local payload = entry.args and entry.args[1]
 		if entry.remote == "Announce" and entry.target == "Tester3" and type(payload) == "table"
-			and payload.kind == "onboard" and payload.text == "OUTLAST THE DROP" then
+			and payload.kind == "onboard" and payload.text == "STAY ABOVE THE LINE!" then
 			bannerSent = true
 		end
 	end
-	check("G22 25초 → OUTLAST THE DROP 배너 1회", bannerSent)
+	check("G22 25초 → STAY ABOVE THE LINE! 배너", bannerSent and countFire("Announce", "Tester3", "onboard") == 1)
 
 	-- R1 종료 정산 (a3 는 상위권으로 세팅해 생존)
 	advance(MatchService.timeLeft() - 1.5, 0.5)
@@ -761,9 +800,18 @@ do
 	local r1 = findEvent("round1_complete", function(d)
 		return d.userId == 1003
 	end)
-	check("G23 R1 정산 후 round1_complete 계측", r1 ~= nil and r1.survived == true and r1.rank == 1 and a3.onboardStep == nil
+	check("G23 R1 정산 후 round1_complete 계측 (생존 7명)", r1 ~= nil and r1.survived == true and r1.rank == 1 and r1.aliveCount == 7
+		and a3.onboard == false and a3.onboardStep == nil
 		and Roster.aliveCount() == Config.Match.MaxActors - 1, r1 and tostring(r1.survived))
 	check("G24 R2 위험 인원 2 동기화", MatchService.roundIndex == 2 and Roster.snapshot(p3).dangerCount == 2)
+
+	-- 첫 매치에서 R1 중 스핀을 못 했더라도 R2 이후 스핀은 확정 잭팟이 아니다
+	a3.firstSpinDone = false
+	a3.onboard = true -- 해제 누락 상황을 가정해도 phase 조건으로 막혀야 한다
+	local late = spinOnce(a3)
+	check("G24b R2 이후 스핀은 온보딩 확정 아님", Telemetry.last("spin_result_rank").data.forcedFirst == false)
+	a3.firstSpinDone = true
+	a3.onboard = false
 
 	-- 2번째 매치: 온보딩 미발동
 	local onboardFxBefore = countFire("Fx", "Tester3", "onboard_coin")

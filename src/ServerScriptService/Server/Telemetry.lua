@@ -37,6 +37,16 @@ local function fieldText(data)
 	return table.concat(parts, " ")
 end
 
+-- AnalyticsService 의 value 로 보낼 필드(이벤트마다 의미가 달라 따로 지정한다)
+local VALUE_FIELD = {
+	onboarding_spin_time = "seconds",
+	round1_complete = "rank",
+	match3_retained = "matchesPlayed",
+	spin_result_rank = "rank",
+	perfect_guard_count = "count",
+	elimination_quit = "secondsAfterElim",
+}
+
 -- 실서버 분석 훅. 인간 플레이어 이벤트만 보낸다(봇 스핀 제외).
 local function sendAnalytics(event, data, player)
 	if not player then
@@ -48,7 +58,7 @@ local function sendAnalytics(event, data, player)
 		for key, value in pairs(data) do
 			fields[tostring(key)] = tostring(value)
 		end
-		service:LogCustomEvent(player, event, tonumber(data.seconds or data.count or data.rank) or 1, fields)
+		service:LogCustomEvent(player, event, tonumber(data[VALUE_FIELD[event]]) or 1, fields)
 	end)
 end
 

@@ -102,7 +102,7 @@ local function baseActor(name, isBot)
 		machineTime = 0,
 		eliminatedAt = 0,
 		rankAtEnd = nil,
-		-- 세션 통계(매치가 바뀌어도 유지)
+		-- 세션 통계(매치가 바뀌어도 유지). DataStore 영속화는 M2 범위라 서버 재접속 시 초기화된다.
 		matchesPlayed = 0,
 		firstSpinDone = false,
 		-- 매치 통계(resetMatch 에서 초기화)
@@ -233,7 +233,7 @@ function Roster.gain(actor, amount, reason)
 	return value
 end
 
-Roster.GOLDEN_REASONS = { pickup = true, machine = true, test = true }
+Roster.GOLDEN_REASONS = { pickup = true, machine = true }
 
 -- 제로섬 이전: from 이 가진 만큼만 옮기고 합계는 변하지 않는다. 골든 배율 없음.
 function Roster.transfer(fromActor, toActor, amount, reason)

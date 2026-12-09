@@ -77,7 +77,8 @@ function Fx.new(refs)
 			end
 		elseif kind == "perfect" then
 			self.flashColor(Color3.fromRGB(120, 220, 255), 0.28)
-			self.say("PERFECT GUARD  +2", Hud.COLORS.blue, 0.9)
+			local coins = payload.coins or 0
+			self.say(coins > 0 and string.format("PERFECT GUARD  +%d", coins) or "PERFECT GUARD", Hud.COLORS.blue, 0.9)
 		elseif kind == "block" then
 			self.say("BLOCKED", Hud.COLORS.cream, 0.5)
 		elseif kind == "token" then
@@ -113,7 +114,8 @@ function Fx.new(refs)
 		elseif kind == "results" then
 			Hud.banner(refs, string.format("%s\n%s", payload.text or "", payload.sub or ""), 3.0, Hud.COLORS.gold)
 		elseif kind == "lobby" then
-			Hud.banner(refs, string.format("%s\n%s", payload.text or "", payload.sub or ""), 1.6, Hud.COLORS.cream)
+			-- 로비 배너는 한 줄 문구만(2줄이면 46px 안에서 글자가 너무 작아진다)
+			Hud.banner(refs, payload.sub or payload.text or "", 1.6, Hud.COLORS.cream)
 		elseif kind == "onboard" then
 			Hud.banner(refs, string.format("%s", payload.text or ""), 2.0, Hud.COLORS.gold)
 		elseif kind == "event_warn" then

@@ -25,9 +25,12 @@ Hud.LAYOUT = {
 	spinBtn = { anchor = { 1, 1 }, pos = { 1, -120, 1, -120 }, size = { 96, 96 } },
 	guard = { anchor = { 1, 1 }, pos = { 1, -16, 1, -224 }, size = { 76, 76 } },
 	dash = { anchor = { 1, 1 }, pos = { 1, -100, 1, -224 }, size = { 76, 76 } },
-	banner = { anchor = { 0.5, 1 }, pos = { 0.5, 0, 1, -236 }, size = { 320, 46 } },
+	-- 가드/대시 버튼(맨 위 y = 화면 높이 - 300) 바로 위에 둔다
+	banner = { anchor = { 0.5, 1 }, pos = { 0.5, 0, 1, -310 }, size = { 320, 46 } },
 }
 
+-- 가로 모드(높이 < 520): 중앙 문구(centerInfo)와 토스트 사이 빈 띠에 둔다
+Hud.BANNER_SHORT = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 158 }, size = { 320, 40 } }
 Hud.BUTTONS = {
 	attack = { anchor = { 1, 1 }, pos = { 1, -16, 1, -120 }, size = { 96, 96 } },
 	spinBtn = { anchor = { 1, 1 }, pos = { 1, -120, 1, -120 }, size = { 96, 96 } },
@@ -175,6 +178,7 @@ function Hud.build(parentGui)
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextSize = 11,
 	})
+	board.ClipsDescendants = true
 	refs.board = board
 	refs.boardTitle = boardTitle
 	refs.boardRows = {}
@@ -188,6 +192,8 @@ function Hud.build(parentGui)
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextSize = 12,
 		})
+		-- 긴 닉네임이 보드 밖으로 새지 않게 끝을 줄인다
+		row.TextTruncate = Enum.TextTruncate.AtEnd
 		refs.boardRows[i] = row
 	end
 
@@ -390,6 +396,12 @@ function Hud.applyLayout(refs, viewport)
 		end
 	end
 	local specs = height < 520 and Hud.BUTTONS_SHORT or Hud.BUTTONS
+	local bannerSpec = height < 520 and Hud.BANNER_SHORT or Hud.LAYOUT.banner
+	if refs.banner then
+		refs.banner.AnchorPoint = Vector2.new(bannerSpec.anchor[1], bannerSpec.anchor[2])
+		refs.banner.Position = UDim2.new(bannerSpec.pos[1], bannerSpec.pos[2], bannerSpec.pos[3], bannerSpec.pos[4])
+		refs.banner.Size = UDim2.fromOffset(bannerSpec.size[1], bannerSpec.size[2])
+	end
 	local refNames = { attack = "attackButton", spinBtn = "spinButton", guard = "guardButton", dash = "dashButton" }
 	for key, spec in pairs(specs) do
 		local obj = refs[refNames[key] or key]
@@ -423,13 +435,13 @@ function Hud.update(refs, state)
 		refs.spinButton.Text = me.gauge >= Config.Spin.GaugeMax and "SPIN!" or "SPIN"
 		refs.spinButton.BackgroundColor3 = me.gauge >= Config.Spin.GaugeMax and COLORS.yellow or COLORS.turquoise
 		-- 온보딩 10~25초: 스핀 버튼을 골드로 발광시킨다
+		-- 배경은 금색, 테두리는 어두운 색을 굵게 둬서 버튼 경계가 묻히지 않게 한다
 		local glow = onboardStep == "spin" and me.gauge >= Config.Spin.GaugeMax
 		if glow then
 			refs.spinButton.BackgroundColor3 = COLORS.gold
 		end
 		if refs.spinStroke then
 			refs.spinStroke.Thickness = glow and 5 or 3
-			refs.spinStroke.Color = glow and COLORS.gold or COLORS.ink
 		end
 		if me.golden then
 			refs.coinIcon.TextColor3 = COLORS.gold
@@ -446,7 +458,10 @@ function Hud.update(refs, state)
 		if entry then
 			local inDanger = danger > 0 and aliveCount > 2 and entry.rank > aliveCount - danger
 			local tag = (entry.isMe and "▸" or "") .. (inDanger and "▼" or "")
-			row.Text = string.format("%s %d. %s  %d", tag, entry.rank, entry.name, entry.coin)
+			if tag ~= "" then
+				tag = tag .. " "
+			end
+			row.Text = string.format("%s%d. %s  %d", tag, entry.rank, entry.name, entry.coin)
 			if inDanger then
 				row.TextColor3 = COLORS.red
 			else
@@ -476,11 +491,11 @@ function Hud.update(refs, state)
 	elseif state.phase == "results" then
 		refs.centerInfo.Text = "MATCH OVER"
 		refs.centerInfo.TextColor3 = COLORS.gold
-	elseif onboardStep == "coins" then
+	elseif onboardStep == "coins" and me.coin < Config.Onboarding.StarterCoins then
 		refs.centerInfo.Text = "GRAB COINS"
 		refs.centerInfo.TextColor3 = COLORS.gold
 	elseif onboardStep == "spin" then
-		refs.centerInfo.Text = "TAP SPIN!"
+		refs.centerInfo.Text = "SPIN NOW!"
 		refs.centerInfo.TextColor3 = COLORS.gold
 	else
 		refs.centerInfo.Text = ""

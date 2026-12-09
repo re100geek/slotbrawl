@@ -88,6 +88,10 @@ local function applyOutcome(actor, outcome)
 	local pending = actor.pendingSpin
 	pending.buffRefs = pending.buffRefs or {}
 	pending.applied = true
+	if pending.pityToast then
+		pending.pityToast = false
+		Net.fire(actor.player, "Fx", { kind = "pity_spin" })
+	end
 
 	if outcome.kind == "mega" then
 		actor.goldenUntil = now + Config.Spin.MegaGoldenDuration
@@ -139,7 +143,10 @@ function SpinService.spin(actor, opts)
 		and not actor.isBot
 		and actor.onboard
 		and not actor.firstSpinDone
+		and Roster.phase == "round"
+		and Roster.roundIndex == 1
 	local pity = not forcedFirst
+		and not actor.isBot
 		and tier == "low"
 		and actor.pityCount < Config.Spin.LowPityMaxPerMatch
 		and actor.nonJackpotSpins >= Config.Spin.LowPityThreshold
@@ -159,7 +166,7 @@ function SpinService.spin(actor, opts)
 
 	local outcome
 	if forcedFirst or pity then
-		local reels = { "star", "star", SpinTable.pickNormal(rng) }
+		local reels = SpinTable.jackpotReels(rng)
 		outcome = SpinTable.evaluate(reels)
 		outcome.reels = reels
 	else
@@ -187,7 +194,8 @@ function SpinService.spin(actor, opts)
 	elseif pity then
 		actor.pityCount = actor.pityCount + 1
 		actor.nonJackpotSpins = 0
-		Net.fire(actor.player, "Fx", { kind = "pity_spin" })
+		-- 토스트는 릴 결과가 나올 때(applyOutcome) 보낸다. 미리 보내면 잭팟이 먼저 드러난다.
+		pending.pityToast = true
 	elseif isJackpot then
 		actor.nonJackpotSpins = 0
 	else
@@ -233,6 +241,9 @@ function SpinService.reroll(actor, reelIndex)
 	pending.reels[reelIndex] = newReel
 	pending.outcome = SpinTable.evaluate(pending.reels)
 	pending.applied = false
+	if pending.outcome.kind == "jackpot" or pending.outcome.kind == "mega" then
+		actor.nonJackpotSpins = 0
+	end
 	pending.rerollUntil = now + math.min(Config.Spin.RerollWindow, 3)
 
 	applyOutcome(actor, pending.outcome)

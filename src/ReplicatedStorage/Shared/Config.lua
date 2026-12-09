@@ -79,14 +79,14 @@ Config.Coin = {
 	RoundStartCoins = 4,
 	MachineDropMinRadius = 4,
 	MachineDropMaxRadius = 14,
-	MaxDropCoins = 14,
+	-- 바닥 가장자리에서 보급 코인이 떨어지지 않게 두는 안쪽 여유
+	MachineDropEdgeMargin = 3,
 	PickupRadius = 4.0,
 	MagnetMultiplier = 2.0,
 	MachineRadius = 8.5,
 	MachineRate = 1.0,
 	-- true 면 머신 반경 안에 생존자가 정확히 1명일 때만 +MachineRate/s
 	MachineContestedBlocks = true,
-	DropLifetime = 12,
 	StartCoins = 0,
 	SpinChargeOnPickup = 2,
 }
@@ -95,6 +95,11 @@ Config.Coin = {
 Config.Onboarding = {
 	Enabled = true,
 	StarterCoins = 3,
+	-- 스타터 코인 배치(패드 기준, 중앙 방향 앞/옆). 기본 줍기 반경(4)보다 바깥에 두고
+	-- AutoPickupRadius 까지 줍기 반경이 서서히 넓어지게 해서 코인이 1프레임에 사라지지 않게 한다.
+	StarterAhead = 5,
+	StarterSide = 3.5,
+	StarterLifetime = 20,
 	AutoPickupRadius = 6.5,
 	AutoPickupDuration = 3.0,
 	SpinReadyAt = 10,
