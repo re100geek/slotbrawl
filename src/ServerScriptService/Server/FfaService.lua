@@ -1,0 +1,401 @@
+--[[
+	SLOTBRAWL · 자유 난전(FFA) 서비스 (V2)
+
+	접속 즉시 참전: 로비 카운트다운 없이 안전 패드에 본인 아바타로 스폰하고 초기 3슬롯을 지급한다.
+	KO 보상(KO/스트릭/HP 회복/궁 게이지), 2.5초 뒤 가장 먼 패드 리스폰, 5Hz HUD 스냅샷,
+	아바타 위에 붙이는 최소 장식(발밑 희귀도 링 · HP 이름표 · 키트 소품)만 담당한다.
+	본인 아바타의 신체/의상/액세서리는 지우거나 교체하지 않는다.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local KitTable = require(Shared:WaitForChild("KitTable"))
+
+local Roster = require(script.Parent:WaitForChild("Roster"))
+local ArenaBuilder = require(script.Parent:WaitForChild("ArenaBuilder"))
+local Net = require(script.Parent:WaitForChild("Net"))
+local Telemetry = require(script.Parent:WaitForChild("Telemetry"))
+local SlotService = require(script.Parent:WaitForChild("SlotService"))
+local CombatService = require(script.Parent:WaitForChild("CombatService"))
+local BotService = require(script.Parent:WaitForChild("BotService"))
+
+local FfaService = {}
+
+local hudTimer = 0
+
+local function humanCount()
+	local n = 0
+	for _, actor in ipairs(Roster.all()) do
+		if not actor.isBot then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+local function hrpOf(actor)
+	local character = actor.player and actor.player.Character
+	return character and character:FindFirstChild("HumanoidRootPart"), character
+end
+
+local function otherPositions(except)
+	local out = {}
+	for _, other in ipairs(Roster.aliveActors()) do
+		if other ~= except then
+			table.insert(out, Roster.position(other))
+		end
+	end
+	return out
+end
+
+-- 다른 전투원들과 가장 먼 패드에 세운다(사람/봇 공용)
+local function placeAtFarthestPad(actor)
+	local _, pad = ArenaBuilder.farthestPad(otherPositions(actor))
+	if actor.isBot then
+		BotService.respawn(actor, pad)
+		return
+	end
+	local hrp = hrpOf(actor)
+	if hrp then
+		pcall(function()
+			hrp.CFrame = CFrame.new(pad, Vector3.new(0, pad.Y, 0))
+			hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+		end)
+	end
+end
+
+----------------------------------------------------------------- 장식(최소)
+local function ensureTag(actor)
+	local refs = actor.tagRefs
+	if refs and refs.gui and refs.gui.Parent then
+		return refs
+	end
+	local adornee
+	if actor.isBot then
+		adornee = actor.bot and actor.bot.parts and actor.bot.parts.Head
+	else
+		adornee = hrpOf(actor)
+	end
+	if not adornee then
+		return nil
+	end
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "SB_Tag"
+	gui.Size = UDim2.fromOffset(140, 38)
+	gui.StudsOffset = Vector3.new(0, actor.isBot and 2.4 or 3.4, 0)
+	gui.AlwaysOnTop = false
+	gui.Parent = adornee
+
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Name = "Name"
+	nameLabel.Size = UDim2.new(1, 0, 0, 16)
+	nameLabel.BackgroundTransparency = 1
+	nameLabel.Font = Enum.Font.GothamBold
+	nameLabel.TextSize = 13
+	nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	nameLabel.TextStrokeTransparency = 0.4
+	nameLabel.Text = actor.name
+	nameLabel.Parent = gui
+
+	local back = Instance.new("Frame")
+	back.Name = "HpBack"
+	back.Position = UDim2.fromOffset(10, 20)
+	back.Size = UDim2.new(1, -20, 0, 8)
+	back.BackgroundColor3 = Color3.fromRGB(28, 30, 40)
+	back.BorderSizePixel = 0
+	back.Parent = gui
+
+	local fill = Instance.new("Frame")
+	fill.Name = "HpFill"
+	fill.Size = UDim2.fromScale(1, 1)
+	fill.BackgroundColor3 = Color3.fromRGB(96, 220, 120)
+	fill.BorderSizePixel = 0
+	fill.Parent = back
+
+	local badge = Instance.new("TextLabel")
+	badge.Name = "Badge"
+	badge.Position = UDim2.fromOffset(0, 29)
+	badge.Size = UDim2.new(1, 0, 0, 9)
+	badge.BackgroundTransparency = 1
+	badge.Font = Enum.Font.GothamBold
+	badge.TextSize = 9
+	badge.TextColor3 = Color3.fromRGB(255, 255, 255)
+	badge.Text = ""
+	badge.Parent = gui
+
+	refs = { gui = gui, name = nameLabel, fill = fill, badge = badge }
+	actor.tagRefs = refs
+	return refs
+end
+
+local function ensureRing(actor)
+	if actor.isBot then
+		return nil
+	end
+	local hrp, character = hrpOf(actor)
+	if not hrp or not character then
+		return nil
+	end
+	local ring = character:FindFirstChild("SB_Ring")
+	if ring then
+		return ring
+	end
+	ring = Instance.new("Part")
+	ring.Name = "SB_Ring"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Material = Enum.Material.Neon
+	ring.Transparency = 0.45
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.Massless = true
+	ring.Size = Vector3.new(0.2, 5.4, 5.4)
+	pcall(function()
+		ring.CFrame = hrp.CFrame * CFrame.new(0, -2.9, 0) * CFrame.Angles(0, 0, math.rad(90))
+	end)
+	ring.Parent = character
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = hrp
+	weld.Part1 = ring
+	weld.Parent = ring
+	return ring
+end
+
+-- 활성 키트 소품(검/톱날). 슬롯 전환·롤·사망 때 바로 정리한다.
+local function syncProp(actor)
+	if actor.isBot then
+		return
+	end
+	local hrp, character = hrpOf(actor)
+	if not hrp or not character then
+		return
+	end
+	local kit = actor.alive and SlotService.activeKit(actor) or nil
+	local want = kit and kit.prop or nil
+	local existing = character:FindFirstChild("SB_Prop")
+	if existing and (not want or existing:GetAttribute("kit") ~= kit.id) then
+		existing:Destroy()
+		existing = nil
+	end
+	if want and not existing then
+		local grip = character:FindFirstChild("RightHand") or character:FindFirstChild("Right Arm") or hrp
+		local prop = Instance.new("Part")
+		prop.Name = "SB_Prop"
+		prop.Material = Enum.Material.Neon
+		prop.Color = want.color
+		prop.Size = Vector3.new(want.size[1], want.size[2], want.size[3])
+		prop.CanCollide = false
+		prop.CanQuery = false
+		prop.Massless = true
+		prop:SetAttribute("kit", kit.id)
+		pcall(function()
+			prop.CFrame = grip.CFrame * CFrame.new(0, -0.4, -1.8)
+		end)
+		prop.Parent = character
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = grip
+		weld.Part1 = prop
+		weld.Parent = prop
+	end
+end
+
+local function syncVisuals(actor)
+	local kit = SlotService.activeKit(actor)
+	local rarityId = SlotService.activeRarity(actor)
+	local color = KitTable.rarityColor(rarityId)
+
+	local tag = ensureTag(actor)
+	if tag then
+		tag.name.Text = actor.name
+		local ratio = math.clamp(actor.hp / actor.maxHp, 0, 1)
+		tag.fill.Size = UDim2.fromScale(ratio, 1)
+		tag.fill.BackgroundColor3 = ratio > 0.5 and Color3.fromRGB(96, 220, 120)
+			or (ratio > 0.25 and Color3.fromRGB(255, 200, 84) or Color3.fromRGB(236, 78, 92))
+		tag.badge.Text = kit and string.format("%s · %s", KitTable.Rarities[rarityId].label, kit.short) or ""
+		tag.badge.TextColor3 = color
+	end
+
+	local ring = ensureRing(actor)
+	if ring then
+		ring.Color = color
+	end
+
+	if not actor.isBot then
+		local _, character = hrpOf(actor)
+		local humanoid = character and character:FindFirstChild("Humanoid")
+		if humanoid then
+			pcall(function()
+				humanoid.MaxHealth = actor.maxHp
+				humanoid.Health = math.max(1, actor.hp)
+			end)
+		end
+		syncProp(actor)
+	end
+end
+
+----------------------------------------------------------------- KO / 리스폰
+local function freezeHuman(actor, reason)
+	local hrp, character = hrpOf(actor)
+	if not hrp then
+		return
+	end
+	local humanoid = character and character:FindFirstChild("Humanoid")
+	pcall(function()
+		if reason == "void" or hrp.Position.Y < Config.Arena.FloorY - 4 then
+			hrp.CFrame = CFrame.new(ArenaBuilder.koSpot())
+		end
+		hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+		hrp.Anchored = true
+		if humanoid then
+			humanoid.PlatformStand = true
+		end
+	end)
+	local prop = character and character:FindFirstChild("SB_Prop")
+	if prop then
+		prop:Destroy()
+	end
+end
+
+local function onKo(victim, killer, reason)
+	victim.streak = 0
+	if killer and killer ~= victim and killer.alive then
+		killer.ko = killer.ko + 1
+		killer.streak = killer.streak + 1
+		killer.hp = math.min(killer.maxHp, killer.hp + Config.FFA.KoHeal)
+		CombatService.addUlt(killer, Config.FFA.KoUltCharge)
+		if killer.player then
+			Net.fire(killer.player, "Announce", {
+				kind = "ko_feed",
+				text = string.format("KO  %s", victim.name),
+				streak = killer.streak,
+			})
+		end
+	end
+	local kit = killer and SlotService.activeKit(killer) or nil
+	Telemetry.record("ko_event", {
+		killerId = killer and killer.player and killer.player.UserId or 0,
+		victimId = victim.player and victim.player.UserId or 0,
+		kitId = kit and kit.id or "none",
+		streak = killer and killer.streak or 0,
+		reason = reason,
+	}, (killer and killer.player) or victim.player)
+
+	if victim.isBot then
+		BotService.setActorVisible(victim, false)
+	else
+		freezeHuman(victim, reason)
+	end
+end
+
+local function respawn(actor)
+	local now = Roster.now()
+	actor.alive = true
+	actor.hp = actor.maxHp
+	actor.stunUntil = 0
+	actor.guardUntil = 0
+	actor.castUntil = 0
+	actor.cutsceneUntil = 0
+	actor.combo = 0
+	actor.lastHitBy = nil
+	actor.invulnUntil = now + Config.FFA.SpawnProtection
+	if actor.isBot then
+		BotService.setActorVisible(actor, true)
+	else
+		local hrp, character = hrpOf(actor)
+		local humanoid = character and character:FindFirstChild("Humanoid")
+		pcall(function()
+			if hrp then
+				hrp.Anchored = false
+			end
+			if humanoid then
+				humanoid.PlatformStand = false
+			end
+		end)
+	end
+	placeAtFarthestPad(actor)
+end
+
+----------------------------------------------------------------- 진입점
+function FfaService.start()
+	SlotService.start()
+	CombatService.onKo = onKo
+	BotService.sync(humanCount())
+end
+
+function FfaService.onPlayerAdded(player)
+	local actor = Roster.addPlayer(player)
+	if #actor.slots == 0 then
+		SlotService.onJoin(actor)
+		Telemetry.record("ffa_join", {
+			userId = player.UserId,
+			initialKits = table.concat(actor.slots, ","),
+		}, player)
+	end
+	BotService.sync(humanCount())
+	return actor
+end
+
+function FfaService.onPlayerRemoving(player)
+	local actor = Roster.removePlayer(player)
+	BotService.sync(humanCount())
+	return actor
+end
+
+-- 캐릭터가 생길 때마다(첫 스폰/리셋): 본인 아바타 그대로 안전 패드에 세우고 스폰 무적을 준다.
+function FfaService.onCharacterAdded(player)
+	local actor = Roster.actorForPlayer(player)
+	if not actor then
+		return
+	end
+	actor.alive = true
+	actor.hp = actor.maxHp
+	actor.stunUntil = 0
+	actor.guardUntil = 0
+	actor.castUntil = 0
+	actor.cutsceneUntil = 0
+	actor.combo = 0
+	actor.invulnUntil = Roster.now() + Config.FFA.SpawnProtection
+	actor.tagRefs = nil
+	placeAtFarthestPad(actor)
+	syncVisuals(actor)
+end
+
+local function sendStates()
+	for _, actor in ipairs(Roster.all()) do
+		if actor.player then
+			local snapshot = Roster.ffaSnapshot(actor.player)
+			snapshot.rollIn = SlotService.timeToRoll()
+			snapshot.rollInterval = Config.SlotRoll.Interval
+			Net.fire(actor.player, "State", snapshot)
+		end
+	end
+end
+
+function FfaService.update(dt)
+	local now = Roster.now()
+	SlotService.update(dt)
+	CombatService.update(dt)
+	BotService.update(dt)
+
+	for _, actor in ipairs(Roster.all()) do
+		if actor.alive then
+			if now >= actor.cutsceneUntil then
+				CombatService.addUlt(actor, Config.Combat.UltCharge.perSecond * dt)
+			end
+		elseif now >= actor.respawnAt then
+			respawn(actor)
+		end
+	end
+
+	hudTimer = hudTimer + dt
+	if hudTimer >= 1 / Config.FFA.HudHz then
+		hudTimer = 0
+		for _, actor in ipairs(Roster.all()) do
+			syncVisuals(actor)
+		end
+		sendStates()
+	end
+end
+
+return FfaService

@@ -1,24 +1,55 @@
 --[[
-	SLOTBRAWL · 연출 (클라이언트)
+	SLOTBRAWL · 타격감 엔진 (클라이언트, V2)
 
-	서버 Fx/Announce 를 화면 문구·색 플래시로 바꾼다. 판정에는 관여하지 않는다.
+	서버 Fx/Announce 이벤트를 받아 연출만 만든다. 판정(대미지·KO·넉백)에는 관여하지 않는다.
+	  히트스톱      : 내가 때리거나 맞을 때 애니메이션을 잠깐 정지 (약 0.04 / 강 0.08 / 궁 0.14초)
+	  카메라 쉐이크 : 진폭이 빠르게 줄어드는 흔들림 + 순간 FOV 확대 후 복귀
+	  먼지·스키드   : 대시/강타 발밑에 반투명 구 3~6개가 퍼지며 사라짐 (0.45초)
+	  크레이터·파편: 강타/궁 지면에 기울어진 쐐기 8~12개가 솟고 작은 블록이 튐 (3.5초, 동시 40파트 상한)
+	  스파크       : 키트 대표색 네온 쐐기 4~6개 (0.22초)
+	Fx.step(dt) 는 RenderStepped/BindToRenderStep 에서 매 프레임 호출한다.
 ]]
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local KitTable = require(Shared:WaitForChild("KitTable"))
 local Hud = require(script.Parent:WaitForChild("Hud"))
 
 local Fx = {}
 
+local DUST_CAP = 24
+local SPARK_CAP = 48
+
+local function toVec(arr, fallback)
+	if type(arr) == "table" and arr[1] then
+		return Vector3.new(arr[1], arr[2], arr[3])
+	end
+	return fallback or Vector3.new(0, 0, 0)
+end
+
+local function flatDir(v)
+	local f = Vector3.new(v.X, 0, v.Z)
+	if f.Magnitude < 0.01 then
+		return Vector3.new(0, 0, 1)
+	end
+	return f.Unit
+end
+
 function Fx.new(refs)
 	local self = { refs = refs }
+	local player = Players.LocalPlayer
+	local localId = player and ("P:" .. tostring(player.UserId)) or nil
+	self.localId = localId
 
+	-- 화면 문구 / 플래시 -----------------------------------------------------
 	local toast = Instance.new("TextLabel")
 	toast.Name = "Toast"
 	toast.AnchorPoint = Vector2.new(0.5, 0.5)
 	toast.Position = UDim2.new(0.5, 0, 0.5, 24)
-	toast.Size = UDim2.fromOffset(240, 40)
+	toast.Size = UDim2.fromOffset(260, 40)
 	toast.BackgroundTransparency = 1
 	toast.Font = Enum.Font.FredokaOne
 	toast.Text = ""
@@ -34,6 +65,7 @@ function Fx.new(refs)
 	flash.BackgroundColor3 = Color3.fromRGB(255, 80, 80)
 	flash.BackgroundTransparency = 1
 	flash.BorderSizePixel = 0
+	flash.Active = false
 	flash.Parent = refs.root
 	self.flash = flash
 
@@ -49,8 +81,7 @@ function Fx.new(refs)
 			if toastToken ~= token then
 				return
 			end
-			local info = TweenInfo.new(0.35)
-			TweenService:Create(toast, info, { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+			TweenService:Create(toast, TweenInfo.new(0.35), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
 		end)
 	end
 
@@ -60,45 +91,386 @@ function Fx.new(refs)
 		TweenService:Create(flash, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
 	end
 
+	-- 카메라: 쉐이크 · FOV · 히트스톱 ---------------------------------------------
+	local baseFov = Config.Fx.BaseFov
+	local shakeAmp = 0
+	local fovPunch = 0
+	local hitstopUntil = 0
+	local frozenTracks = nil
+	local clock = 0
+	self.stats = { shakes = 0, hitstops = 0, debrisPeak = 0 }
+
+	function self.shake(amount, fov)
+		if amount > shakeAmp then
+			shakeAmp = amount
+		end
+		if fov and fov > fovPunch then
+			fovPunch = fov
+		end
+		self.stats.shakes = self.stats.shakes + 1
+	end
+
+	local function setTracksSpeed(speed)
+		local character = player and player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+		if not animator then
+			return nil
+		end
+		local ok, tracks = pcall(function()
+			return animator:GetPlayingAnimationTracks()
+		end)
+		if not ok or not tracks then
+			return nil
+		end
+		for _, track in ipairs(tracks) do
+			pcall(function()
+				track:AdjustSpeed(speed)
+			end)
+		end
+		return tracks
+	end
+
+	function self.hitstop(seconds)
+		if seconds <= 0 then
+			return
+		end
+		local untilAt = clock + seconds
+		if untilAt > hitstopUntil then
+			hitstopUntil = untilAt
+		end
+		if not frozenTracks then
+			frozenTracks = setTracksSpeed(0) or {}
+		end
+		self.stats.hitstops = self.stats.hitstops + 1
+	end
+
+	-- 이펙트 파트 풀 ------------------------------------------------------------
+	local folder = Instance.new("Folder")
+	folder.Name = "SB_Fx"
+	folder.Parent = workspace
+	local effects = {}
+	local counts = { debris = 0, dust = 0, spark = 0 }
+	local caps = { debris = Config.Fx.MaxDebrisParts, dust = DUST_CAP, spark = SPARK_CAP }
+
+	local function spawn(group, props, life, update)
+		if counts[group] >= caps[group] then
+			return nil
+		end
+		local part = Instance.new(props.ClassName or "Part")
+		props.ClassName = nil
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.Material = Enum.Material.SmoothPlastic
+		for key, value in pairs(props) do
+			part[key] = value
+		end
+		part.Parent = folder
+		counts[group] = counts[group] + 1
+		if group == "debris" and counts.debris > self.stats.debrisPeak then
+			self.stats.debrisPeak = counts.debris
+		end
+		table.insert(effects, { part = part, group = group, age = 0, life = life, update = update })
+		return part
+	end
+	self.spawn = spawn
+
+	function self.liveParts()
+		return counts.debris + counts.dust + counts.spark
+	end
+
+	function self.dust(pos, count)
+		local life = Config.Fx.DustLife
+		for i = 1, count do
+			local angle = (i / count) * math.pi * 2 + math.random() * 0.6
+			local dir = Vector3.new(math.cos(angle), 0.25, math.sin(angle))
+			spawn("dust", {
+				Shape = Enum.PartType.Ball,
+				Color = Color3.fromRGB(214, 208, 196),
+				Transparency = 0.35,
+				Size = Vector3.new(1.2, 1.2, 1.2),
+				CFrame = CFrame.new(pos),
+			}, life, function(part, t)
+				local s = 1.2 + 2.6 * t
+				part.Size = Vector3.new(s, s, s)
+				part.Transparency = 0.35 + 0.65 * t
+				part.CFrame = CFrame.new(pos + dir * (3.2 * t) + Vector3.new(0, 0.6 * t, 0))
+			end)
+		end
+	end
+
+	function self.sparks(pos, color, count)
+		local life = Config.Fx.SparkLife
+		for i = 1, count do
+			local angle = (i / count) * math.pi * 2 + math.random()
+			local dir = Vector3.new(math.cos(angle), 0.5 + math.random() * 0.8, math.sin(angle)).Unit
+			spawn("spark", {
+				ClassName = "WedgePart",
+				Material = Enum.Material.Neon,
+				Color = color,
+				Size = Vector3.new(0.18, 0.18, 1.3),
+				CFrame = CFrame.new(pos, pos + dir),
+			}, life, function(part, t)
+				local at = pos + dir * (4.5 * t)
+				part.CFrame = CFrame.new(at, at + dir)
+				part.Transparency = t
+			end)
+		end
+	end
+
+	-- 지면 충격: 기울어진 쐐기가 솟아오르고 작은 블록이 튄다
+	function self.crater(pos, count, color)
+		local life = Config.Fx.DebrisLife
+		for i = 1, count do
+			local angle = (i / count) * math.pi * 2
+			local out = Vector3.new(math.cos(angle), 0, math.sin(angle))
+			local base = pos + out * 4.2
+			spawn("debris", {
+				ClassName = "WedgePart",
+				Material = Enum.Material.Concrete,
+				Color = color or Color3.fromRGB(150, 146, 140),
+				Size = Vector3.new(1.6, 1.8, 2.4),
+				CFrame = CFrame.new(base - Vector3.new(0, 1.5, 0), base - out * 4 + Vector3.new(0, 0, 0)),
+			}, life, function(part, t)
+				local rise = math.min(1, t * (life / 0.25))
+				local sink = math.max(0, (t - 0.8) / 0.2)
+				local y = -1.5 + 2.4 * rise - 2.2 * sink
+				local at = base + Vector3.new(0, y, 0)
+				part.CFrame = CFrame.new(at, at - out) * CFrame.Angles(math.rad(-28), 0, 0)
+			end)
+		end
+		for i = 1, math.max(3, math.floor(count / 2)) do
+			local angle = (i / count) * math.pi * 2 + 0.4
+			local vel = Vector3.new(math.cos(angle) * (7 + math.random() * 5), 11 + math.random() * 6, math.sin(angle) * (7 + math.random() * 5))
+			local gravity = 55
+			local size = 0.5 + math.random() * 0.5
+			spawn("debris", {
+				Material = Enum.Material.Concrete,
+				Color = Color3.fromRGB(128, 126, 122),
+				Size = Vector3.new(size, size, size),
+				CFrame = CFrame.new(pos),
+			}, life, function(part, t)
+				local seconds = t * life
+				local y = vel.Y * seconds - 0.5 * gravity * seconds * seconds
+				-- 한 번 튕긴 뒤 바닥에 눕는다
+				if y < 0 then
+					y = math.abs(y) * 0.25
+					if seconds > 1.4 then
+						y = 0
+					end
+				end
+				part.CFrame = CFrame.new(pos + Vector3.new(vel.X * math.min(seconds, 1.2) * 0.45, y, vel.Z * math.min(seconds, 1.2) * 0.45))
+					* CFrame.Angles(seconds * 3, seconds * 2, 0)
+				part.Transparency = math.max(0, (t - 0.85) / 0.15)
+			end)
+		end
+	end
+
+	-- 충격파 링
+	function self.ring(pos, color, radius)
+		spawn("spark", {
+			Shape = Enum.PartType.Cylinder,
+			Material = Enum.Material.Neon,
+			Color = color,
+			Transparency = 0.2,
+			Size = Vector3.new(0.3, 2, 2),
+			CFrame = CFrame.new(pos + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		}, 0.45, function(part, t)
+			local d = 2 + radius * 2 * t
+			part.Size = Vector3.new(0.3, d, d)
+			part.Transparency = 0.2 + 0.8 * t
+		end)
+	end
+
+	-- 직선 궤적 (스킬 사거리 표시)
+	function self.trail(pos, direction, length, color)
+		local steps = math.max(3, math.min(10, math.floor(length / 3)))
+		for i = 1, steps do
+			local at = pos + direction * (length * i / steps)
+			spawn("spark", {
+				Material = Enum.Material.Neon,
+				Color = color,
+				Transparency = 0.1,
+				Size = Vector3.new(0.7, 0.7, 2.2),
+				CFrame = CFrame.new(at, at + direction),
+			}, 0.32, function(part, t)
+				part.Transparency = 0.1 + 0.9 * t
+				local s = 0.7 * (1 - t * 0.6)
+				part.Size = Vector3.new(s, s, 2.2)
+			end)
+		end
+	end
+
+	-- 매 프레임 ----------------------------------------------------------------
+	function self.step(dt)
+		clock = clock + dt
+		Hud.step(refs, dt)
+
+		-- 히트스톱 해제
+		if frozenTracks and clock >= hitstopUntil then
+			for _, track in ipairs(frozenTracks) do
+				pcall(function()
+					track:AdjustSpeed(1)
+				end)
+			end
+			frozenTracks = nil
+		end
+		local frozen = clock < hitstopUntil
+
+		-- 이펙트 파트 갱신
+		for i = #effects, 1, -1 do
+			local e = effects[i]
+			if not frozen then
+				e.age = e.age + dt
+			end
+			local t = math.min(1, e.age / e.life)
+			if e.part.Parent then
+				e.update(e.part, t)
+			end
+			if e.age >= e.life or not e.part.Parent then
+				e.part:Destroy()
+				counts[e.group] = counts[e.group] - 1
+				table.remove(effects, i)
+			end
+		end
+
+		-- 카메라 쉐이크 + FOV 펀치(히트스톱 중에는 멈춰 있어 "찍히는" 느낌을 준다)
+		local camera = workspace.CurrentCamera
+		if camera then
+			if not frozen then
+				shakeAmp = shakeAmp * math.max(0, 1 - dt * 7)
+				fovPunch = fovPunch * math.max(0, 1 - dt * 9)
+				if shakeAmp < 0.01 then
+					shakeAmp = 0
+				end
+				if fovPunch < 0.05 then
+					fovPunch = 0
+				end
+			end
+			pcall(function()
+				if self.cameraLocked and self.cameraLocked() then
+					return
+				end
+				camera.FieldOfView = baseFov + fovPunch
+				if shakeAmp > 0 then
+					local ox = (math.random() - 0.5) * shakeAmp * 0.5
+					local oy = (math.random() - 0.5) * shakeAmp * 0.5
+					local roll = (math.random() - 0.5) * shakeAmp * 0.012
+					camera.CFrame = camera.CFrame * CFrame.new(ox, oy, 0) * CFrame.Angles(0, 0, roll)
+				end
+			end)
+		end
+	end
+
+	-- 컷씬 쪽에서 카메라를 잡고 있는 동안은 쉐이크가 간섭하지 않게 한다
+	function self.setCameraLock(fn)
+		self.cameraLocked = fn
+	end
+
+	-- 거리 감쇠: 내가 관여한 타격은 100%, 근처는 거리만큼 줄여서
+	local function relevance(attackerId, victimId, position)
+		if attackerId == localId or victimId == localId then
+			return 1
+		end
+		local camera = workspace.CurrentCamera
+		if not camera then
+			return 0
+		end
+		local dist = (camera.CFrame.Position - position).Magnitude
+		return math.clamp(1 - dist / 80, 0, 1) * 0.6
+	end
+	self.relevance = relevance
+
+	local TIER = { light = "light", heavy = "heavy", ult = "ult" }
+
 	function self.handle(payload)
 		if not payload then
 			return
 		end
 		local kind = payload.kind
+		local position = toVec(payload.position)
+		local fx = Config.Fx
+
 		if kind == "hit" then
-			self.flashColor(Color3.fromRGB(255, 120, 90), 0.18)
-			if payload.amount and payload.amount > 0 then
-				self.say("-" .. tostring(payload.amount), Hud.COLORS.red, 0.5)
+			local tier = TIER[payload.tier] or "light"
+			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
+			local color = kit and kit.color or Color3.fromRGB(255, 220, 140)
+			local weight = relevance(payload.attacker, payload.victim, position)
+			local ground = position - Vector3.new(0, 2.8, 0)
+			self.sparks(position, color, tier == "light" and 4 or 6)
+			if tier ~= "light" then
+				self.dust(ground, 5)
 			end
-		elseif kind == "hit_final" then
-			self.flashColor(Color3.fromRGB(255, 80, 60), 0.3)
-			if payload.amount and payload.amount > 0 then
-				self.say("-" .. tostring(payload.amount) .. "  KNOCKBACK", Hud.COLORS.red, 0.8)
+			if tier == "heavy" then
+				self.crater(ground, 8, nil)
+			elseif tier == "ult" then
+				self.crater(ground, 12, nil)
+				self.ring(ground, color, 14)
 			end
-		elseif kind == "perfect" then
-			self.flashColor(Color3.fromRGB(120, 220, 255), 0.28)
-			local coins = payload.coins or 0
-			self.say(coins > 0 and string.format("PERFECT GUARD  +%d", coins) or "PERFECT GUARD", Hud.COLORS.blue, 0.9)
+			if weight > 0 then
+				self.shake(fx.Shake[tier] * weight, fx.FovPunch[tier] * weight)
+			end
+			if payload.attacker == localId or payload.victim == localId then
+				self.hitstop(fx.Hitstop[tier])
+			end
+			if payload.victim == localId then
+				self.flashColor(Color3.fromRGB(255, 90, 70), tier == "light" and 0.14 or 0.3)
+				if payload.amount and payload.amount > 0 then
+					self.say("-" .. tostring(payload.amount), Hud.COLORS.red, 0.5)
+				end
+			end
 		elseif kind == "block" then
-			self.say("BLOCKED", Hud.COLORS.cream, 0.5)
-		elseif kind == "token" then
-			self.say("REROLL TOKEN +1", Hud.COLORS.gold, 0.9)
-		elseif kind == "jackpot" then
-			Hud.banner(refs, string.format("JACKPOT!  %s", payload.name or ""), 2.4, Hud.COLORS.gold)
-			self.flashColor(Color3.fromRGB(255, 226, 128), 0.35)
-		elseif kind == "mega" then
-			Hud.banner(refs, string.format("MEGA JACKPOT!  %s", payload.name or ""), 2.8, Hud.COLORS.gold)
-			self.flashColor(Color3.fromRGB(255, 240, 160), 0.45)
-		elseif kind == "eliminated" then
-			self.say(string.format("%s IS OUT", payload.name or ""), Hud.COLORS.red, 1.6)
-		elseif kind == "fall" then
-			self.say("RING OUT -3", Hud.COLORS.red, 0.9)
+			if payload.victim == localId or payload.attacker == localId then
+				self.say("BLOCKED", Hud.COLORS.cream, 0.5)
+			end
+			self.sparks(position, Color3.fromRGB(200, 220, 255), 3)
+		elseif kind == "perfect" then
+			self.sparks(position, Color3.fromRGB(120, 210, 255), 6)
+			self.ring(position - Vector3.new(0, 2.8, 0), Color3.fromRGB(120, 210, 255), 7)
+			if payload.victim == localId then
+				self.flashColor(Color3.fromRGB(120, 220, 255), 0.28)
+				self.say("PERFECT BLOCK", Hud.COLORS.blue, 0.9)
+				self.hitstop(fx.Hitstop.heavy)
+				self.shake(fx.Shake.heavy, fx.FovPunch.heavy)
+			elseif payload.attacker == localId then
+				self.say("COUNTERED", Hud.COLORS.cream, 0.7)
+			end
+		elseif kind == "guard_break" then
+			if payload.victim == localId then
+				self.say("GUARD BREAK", Hud.COLORS.red, 0.8)
+			end
+			self.sparks(position, Color3.fromRGB(255, 160, 90), 5)
+		elseif kind == "dash" then
+			self.dust(position - Vector3.new(0, 2.8, 0), 4)
+		elseif kind == "skill_fx" then
+			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
+			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
+			local direction = toVec(payload.direction, Vector3.new(0, 0, 1))
+			self.trail(position, direction, payload.length or 10, color)
+			if payload.id == localId then
+				self.shake(fx.Shake.light, fx.FovPunch.light)
+			end
+			self.dust(position - Vector3.new(0, 2.8, 0), 3)
 		elseif kind == "blast" then
-			Hud.banner(refs, "BLAST!", 0.8, Hud.COLORS.red)
-		elseif kind == "onboard_coin" then
-			self.say("+" .. tostring(payload.amount or 1), Hud.COLORS.gold, 0.7)
-		elseif kind == "pity_spin" then
-			self.say("COMEBACK SPIN!", Hud.COLORS.gold, 1.4)
+			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
+			local color = kit and kit.color or Color3.fromRGB(255, 160, 60)
+			local ground = position - Vector3.new(0, 2.8, 0)
+			self.ring(ground, color, payload.radius or 9)
+			self.crater(ground, 10, nil)
+			self.dust(ground, 6)
+			local weight = relevance(nil, nil, position)
+			if weight > 0 then
+				self.shake(fx.Shake.heavy * weight, fx.FovPunch.heavy * weight)
+			end
+		elseif kind == "ko" then
+			self.sparks(position, Color3.fromRGB(255, 255, 255), 6)
+			self.dust(position - Vector3.new(0, 2.8, 0), 5)
+			if payload.victim == localId then
+				self.flashColor(Color3.fromRGB(20, 20, 30), 0.55)
+				self.say("KO!", Hud.COLORS.red, 1.2)
+			end
 		end
 	end
 
@@ -107,21 +479,33 @@ function Fx.new(refs)
 			return
 		end
 		local kind = payload.kind
-		if kind == "round" then
-			Hud.banner(refs, string.format("%s  ·  %s", payload.text or "", payload.sub or ""), 1.8, Hud.COLORS.cream)
-		elseif kind == "settle" then
-			Hud.banner(refs, string.format("%s\n%s", payload.text or "", payload.sub or ""), 2.2, Hud.COLORS.red)
-		elseif kind == "results" then
-			Hud.banner(refs, string.format("%s\n%s", payload.text or "", payload.sub or ""), 3.0, Hud.COLORS.gold)
-		elseif kind == "lobby" then
-			-- 로비 배너는 한 줄 문구만(2줄이면 46px 안에서 글자가 너무 작아진다)
-			Hud.banner(refs, payload.sub or payload.text or "", 1.6, Hud.COLORS.cream)
-		elseif kind == "onboard" then
-			Hud.banner(refs, string.format("%s", payload.text or ""), 2.0, Hud.COLORS.gold)
-		elseif kind == "event_warn" then
-			Hud.banner(refs, string.format("%s", payload.text or ""), 1.4, Hud.COLORS.yellow)
-		elseif kind == "event" then
-			Hud.banner(refs, string.format("%s!", payload.text or ""), 1.6, Hud.COLORS.yellow)
+		if kind == "slot_roll" then
+			Hud.playRoll(refs, payload)
+			-- 마지막 슬롯이 멈춘 직후에 결과 문구를 띄운다
+			local settle = Config.Fx.RollFirstStop + (Config.SlotRoll.SlotCount - 1) * Config.Fx.RollStagger + 0.12
+			task.delay(settle, function()
+				local synergy = payload.synergy or {}
+				if synergy.kind == "triple" then
+					Hud.banner(refs, "x3 JACKPOT!", 1.6, Hud.COLORS.gold)
+					self.flashColor(Color3.fromRGB(255, 226, 128), 0.4)
+				elseif synergy.kind == "pair" then
+					Hud.banner(refs, "x2 OVERCLOCK", 1.3, Hud.COLORS.cream)
+				end
+				if payload.mythic then
+					self.flashColor(KitTable.rarityColor("mythic"), 0.42)
+					self.say("MYTHIC PULL!", KitTable.rarityColor("mythic"), 1.6)
+					self.shake(Config.Fx.Shake.heavy, Config.Fx.FovPunch.heavy)
+				end
+			end)
+		elseif kind == "jackpot" then
+			if payload.id ~= localId then
+				Hud.banner(refs, string.format("JACKPOT!  %s", payload.name or ""), 2.0, Hud.COLORS.gold)
+			end
+		elseif kind == "ko_feed" then
+			self.say(payload.text or "KO", Hud.COLORS.gold, 0.9)
+			if (payload.streak or 0) >= 3 then
+				Hud.banner(refs, string.format("STREAK x%d", payload.streak), 1.4, Hud.COLORS.yellow)
+			end
 		end
 	end
 

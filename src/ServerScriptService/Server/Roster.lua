@@ -1,7 +1,8 @@
 --[[
 	SLOTBRAWL · 참가자 명부 (플레이어 + 봇)
 
-	코인/생존/스핀 게이지/버프의 단일 진실 공급원(source of truth).
+	V2 FFA: HP/KO/스트릭/궁극기 게이지/3슬롯/컷씬 잠금의 단일 진실 공급원(source of truth).
+	(코인/스핀 게이지/버프는 Step 3 서바이벌용으로 보존)
 	다른 서비스는 여기 함수로만 값을 바꾼다.
 ]]
 
@@ -73,8 +74,38 @@ function Roster.actorForPlayer(player)
 	return nil
 end
 
-local function baseActor(name, isBot)
+-- V2 FFA 상태 필드(조인 시 초기값). 리스폰은 슬롯·게이지를 유지하므로 FfaService 가 필요한 것만 되돌린다.
+local function ffaFields()
+	local maxHp = Config.FFA.MaxHP
 	return {
+		hp = maxHp,
+		maxHp = maxHp,
+		ko = 0,
+		streak = 0,
+		ultGauge = 0,
+		slots = {},
+		slotRarities = {},
+		activeSlot = 1,
+		synergy = { kind = nil, kitId = nil },
+		skillReadyAt = { 0, 0, 0 },
+		slotSwapReadyAt = 0,
+		cutsceneUntil = 0,
+		castUntil = 0,
+		respawnAt = 0,
+		lastHitBy = nil,
+		lastHitAt = 0,
+		pityRolls = 0,
+		pendingRoll = nil,
+		skipNextRoll = false,
+		pendingUlt = nil,
+		mode = Config.DefaultMode,
+		ultUsedThisMatch = 0,
+	}
+end
+
+local function baseActor(name, isBot)
+	local actor = ffaFields()
+	for key, value in pairs({
 		id = nil,
 		name = name,
 		isBot = isBot,
@@ -116,7 +147,10 @@ local function baseActor(name, isBot)
 		onboardBanner = false,
 		joinedAt = Roster.now(),
 		bot = nil,
-	}
+	}) do
+		actor[key] = value
+	end
+	return actor
 end
 
 function Roster.addPlayer(player)
@@ -410,6 +444,61 @@ function Roster.rankOf(actor)
 	end
 	Roster.ranks(true)
 	return actor.rank
+end
+
+-- V2 FFA HUD 스냅샷. rollIn(다음 글로벌 롤까지 초)은 SlotService 소유라 FfaService 가 채운다.
+function Roster.ffaSnapshot(viewer)
+	local now = Roster.now()
+	local list = Roster.all()
+	table.sort(list, function(a, b)
+		if a.ko == b.ko then
+			if a.streak == b.streak then
+				return a.name < b.name
+			end
+			return a.streak > b.streak
+		end
+		return a.ko > b.ko
+	end)
+	local board = {}
+	for index, actor in ipairs(list) do
+		if index <= 5 then
+			table.insert(board, {
+				name = actor.name,
+				ko = actor.ko,
+				streak = actor.streak,
+				isBot = actor.isBot,
+				isMe = viewer ~= nil and actor.player == viewer,
+			})
+		end
+	end
+	local me = viewer and Roster.actorForPlayer(viewer) or nil
+	local mine = nil
+	if me then
+		local cds = {}
+		for i = 1, Config.SlotRoll.SlotCount do
+			cds[i] = math.max(0, (me.skillReadyAt[i] or 0) - now)
+		end
+		mine = {
+			alive = me.alive,
+			hp = math.floor(me.hp + 0.5),
+			maxHp = me.maxHp,
+			ultGauge = math.floor(me.ultGauge),
+			ko = me.ko,
+			streak = me.streak,
+			slots = me.slots,
+			activeSlot = me.activeSlot,
+			skillCd = cds,
+			synergy = me.synergy,
+			inCutscene = now < me.cutsceneUntil,
+			respawnIn = me.alive and 0 or math.max(0, me.respawnAt - now),
+		}
+	end
+	return {
+		mode = "ffa",
+		count = #list,
+		board = board,
+		me = mine,
+	}
 end
 
 -- 클라이언트 HUD용 스냅샷

@@ -1,8 +1,9 @@
 --[[
-	SLOTBRAWL · 서버 권위 전투 (기획안 4장)
+	SLOTBRAWL · 서버 권위 전투 (V2 FFA)
 
-	공격(3연타·마지막 넉백) / 가드(퍼펙트 가드) / 대시(짧은 무적).
-	타격으로 움직이는 코인은 Roster.stealAmount 로 정하고 Roster.transfer 로만 옮긴다(제로섬).
+	키트 기반 4연타 M1 / 스킬 5아키타입 / 궁극기(컷씬 잠금 + impactTime 지연 판정) / 가드·퍼펙트 블록 / 대시.
+	대미지·KO·넉백·무적은 전부 여기서 확정한다. 클라이언트는 Fx/Cutscene 이벤트로 연출만 한다.
+	KO 뒤처리(스트릭·회복·리스폰)는 FfaService 가 CombatService.onKo 콜백으로 맡는다(순환 require 방지).
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,47 +11,65 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
 local Roster = require(script.Parent:WaitForChild("Roster"))
-local SpinService = require(script.Parent:WaitForChild("SpinService"))
+local SlotService = require(script.Parent:WaitForChild("SlotService"))
 local Net = require(script.Parent:WaitForChild("Net"))
+local Telemetry = require(script.Parent:WaitForChild("Telemetry"))
 
 local CombatService = {}
 
-CombatService.BASE_WALKSPEED = 16
+CombatService.BASE_WALKSPEED = Config.Bot.WalkSpeed
+CombatService.onKo = nil
 
-local function lookVector(actor, fallbackTarget)
+local jobs = {}
+
+local function vec(v)
+	return { v.X, v.Y, v.Z }
+end
+
+local function flat(v)
+	return Vector3.new(v.X, 0, v.Z)
+end
+
+local function flatUnit(v, fallback)
+	local f = flat(v)
+	if f.Magnitude > 0.01 then
+		return f.Unit
+	end
+	return fallback or Vector3.new(0, 0, 1)
+end
+
+-- 지연 실행(스킬 선딜, 궁극기 impactTime). update 에서 시간 순으로 실행한다.
+function CombatService.schedule(at, fn)
+	table.insert(jobs, { at = at, fn = fn })
+end
+
+local function lookVector(actor)
 	local pos = Roster.position(actor)
 	if actor.isBot then
 		local look = actor.bot and actor.bot.look
 		if look and look.Magnitude > 0.05 then
-			return look.Unit, pos
-		end
-		local vel = actor.bot and actor.bot.vel or Vector3.new(0, 0, 0)
-		if vel.Magnitude > 0.05 then
-			return vel.Unit, pos
+			return flatUnit(look), pos
 		end
 	else
 		local character = actor.player and actor.player.Character
 		local hrp = character and character:FindFirstChild("HumanoidRootPart")
 		if hrp then
-			local ok, vec = pcall(function()
+			local ok, value = pcall(function()
 				return hrp.CFrame.LookVector
 			end)
-			if ok and vec then
-				return vec, pos
+			if ok and value then
+				return flatUnit(value), pos
 			end
-		end
-	end
-	if fallbackTarget then
-		local dir = fallbackTarget - pos
-		if dir.Magnitude > 0.01 then
-			return dir.Unit, pos
 		end
 	end
 	return Vector3.new(0, 0, 1), pos
 end
+CombatService.lookVector = lookVector
 
-local function setPlayerVelocity(actor, velocity)
+local function setVelocity(actor, velocity)
 	if actor.isBot then
+		actor.bot.vel = Vector3.new(velocity.X, 0, velocity.Z)
+		actor.bot.vy = velocity.Y
 		return
 	end
 	local character = actor.player and actor.player.Character
@@ -62,6 +81,32 @@ local function setPlayerVelocity(actor, velocity)
 	end
 end
 
+-- 위치를 직접 옮긴다(그랩 끌기, 일섬 이동). 회전은 유지.
+local function placeActor(actor, position)
+	if actor.isBot then
+		actor.bot.pos = position
+		actor.bot.vel = Vector3.new(0, 0, 0)
+		return
+	end
+	local character = actor.player and actor.player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	if hrp then
+		pcall(function()
+			local rotation = hrp.CFrame - hrp.CFrame.Position
+			hrp.CFrame = CFrame.new(position) * rotation
+		end)
+	end
+end
+CombatService.placeActor = placeActor
+
+local function addUlt(actor, amount)
+	if not actor or not actor.alive then
+		return
+	end
+	actor.ultGauge = math.min(Config.Combat.UltGaugeMax, actor.ultGauge + amount)
+end
+CombatService.addUlt = addUlt
+
 function CombatService.canAct(actor)
 	local now = Roster.now()
 	if not actor or not actor.alive then
@@ -70,260 +115,619 @@ function CombatService.canAct(actor)
 	if now < actor.stunUntil then
 		return false, "stun"
 	end
-	if now < actor.spinUntil then
-		return false, "spinning"
+	if now < actor.cutsceneUntil then
+		return false, "cutscene"
+	end
+	if now < actor.castUntil then
+		return false, "casting"
 	end
 	return true
 end
 
+-- 시전자 정면의 가장 가까운 적(평면 거리/내적 판정)
+local function nearestInCone(actor, range)
+	local facing, pos = lookVector(actor)
+	local now = Roster.now()
+	local best, bestDist = nil, math.huge
+	for _, other in ipairs(Roster.aliveActors()) do
+		if other ~= actor and now >= other.invulnUntil then
+			local delta = flat(Roster.position(other) - pos)
+			local dist = delta.Magnitude
+			if dist <= range and dist > 0.01 then
+				if facing:Dot(delta.Unit) >= Config.Combat.FacingDot and dist < bestDist then
+					best, bestDist = other, dist
+				end
+			end
+		end
+	end
+	return best, bestDist
+end
+
+-- 시전자 앞 직선 위의 적들(가까운 순). halfWidth = 선에서 허용되는 옆 거리.
+local function enemiesAlongLine(actor, origin, look, range, halfWidth)
+	local list = {}
+	for _, other in ipairs(Roster.aliveActors()) do
+		if other ~= actor then
+			local rel = flat(Roster.position(other) - origin)
+			local along = rel:Dot(look)
+			if along >= 0 and along <= range then
+				local lateral = (rel - look * along).Magnitude
+				if lateral <= halfWidth then
+					table.insert(list, { actor = other, along = along })
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.along < b.along
+	end)
+	return list
+end
+
+local function facingAttacker(victim, attacker)
+	local facing, pos = lookVector(victim)
+	local delta = flat(Roster.position(attacker) - pos)
+	if delta.Magnitude < 0.01 then
+		return true
+	end
+	return facing:Dot(delta.Unit) >= Config.Combat.FacingDot
+end
+
+local function kitIdOf(actor)
+	return SlotService.activeKitId(actor)
+end
+
+function CombatService.ko(victim, killer, reason)
+	if not victim or not victim.alive then
+		return false
+	end
+	local now = Roster.now()
+	local wasInCutscene = victim.cutsceneUntil > now
+	victim.alive = false
+	victim.hp = 0
+	victim.respawnAt = now + Config.FFA.RespawnTime
+	victim.guardUntil = 0
+	victim.combo = 0
+	victim.pendingUlt = nil
+	victim.cutsceneUntil = 0
+	victim.castUntil = 0
+	if wasInCutscene then
+		-- 컷씬 도중 사망: 클라이언트 카메라를 즉시 되돌린다
+		Net.fireAll("Cutscene", { abort = true, casterId = victim.id })
+	end
+	Net.fireAll("Fx", {
+		kind = "ko",
+		victim = victim.id,
+		killer = killer and killer.id or nil,
+		reason = reason or "hit",
+		position = vec(Roster.position(victim)),
+	})
+	if CombatService.onKo then
+		CombatService.onKo(victim, killer, reason or "hit")
+	end
+	return true
+end
+
+-- 모든 타격이 지나가는 단일 관문.
+-- opts: kind(m1/skill/ult) tier(light/heavy/ult) knock launch stun guardBreak force ignoreGuard direction finisher
+function CombatService.damage(attacker, victim, amount, opts)
+	opts = opts or {}
+	local now = Roster.now()
+	if not victim or not victim.alive then
+		return "miss"
+	end
+	if not opts.force and now < victim.invulnUntil then
+		return "miss"
+	end
+
+	local cfg = Config.Combat
+	local victimPos = Roster.position(victim)
+	local attackerPos = attacker and Roster.position(attacker) or victimPos
+	local direction = opts.direction or flatUnit(victimPos - attackerPos)
+	local kind = opts.kind or "m1"
+	local tier = opts.tier or "light"
+	local reduced = false
+
+	if not opts.ignoreGuard and Roster.isGuarding(victim) and attacker and facingAttacker(victim, attacker) then
+		if opts.guardBreak then
+			victim.guardUntil = 0
+			Net.fireAll("Fx", { kind = "guard_break", victim = victim.id, position = vec(victimPos) })
+		else
+			if (now - victim.guardStart) <= cfg.PerfectGuardWindow then
+				attacker.stunUntil = math.max(attacker.stunUntil, now + cfg.PerfectGuardStun)
+				attacker.attackReadyAt = math.max(attacker.attackReadyAt, now + cfg.PerfectGuardStun)
+				attacker.combo = 0
+				addUlt(victim, cfg.UltCharge.perfectGuard)
+				victim.perfectGuards = (victim.perfectGuards or 0) + 1
+				Net.fireAll("Fx", {
+					kind = "perfect",
+					attacker = attacker.id,
+					victim = victim.id,
+					position = vec(victimPos),
+				})
+				return "perfect"
+			end
+			amount = amount * cfg.GuardDamageMul
+			reduced = true
+		end
+	end
+
+	amount = math.max(1, math.floor(amount + 0.5))
+	victim.hp = victim.hp - amount
+	victim.combo = 0
+	if attacker then
+		victim.lastHitBy = attacker.id
+		victim.lastHitAt = now
+	end
+
+	if attacker and kind ~= "ult" then
+		addUlt(attacker, kind == "skill" and cfg.UltCharge.skill or cfg.UltCharge.hit)
+	end
+	addUlt(victim, cfg.UltCharge.victim)
+
+	if reduced then
+		Net.fireAll("Fx", {
+			kind = "block",
+			attacker = attacker and attacker.id or nil,
+			victim = victim.id,
+			amount = amount,
+			position = vec(victimPos),
+		})
+	else
+		local stun = opts.stun or ((tier == "light") and cfg.HitStun or cfg.FinisherStun)
+		victim.stunUntil = math.max(victim.stunUntil, now + stun)
+		victim.guardUntil = 0
+		local knock = opts.knock or cfg.LightKnockback
+		local launch = opts.launch or ((tier == "light") and 6 or 14)
+		setVelocity(victim, direction * knock + Vector3.new(0, launch, 0))
+		Net.fireAll("Fx", {
+			kind = "hit",
+			tier = tier,
+			attacker = attacker and attacker.id or nil,
+			victim = victim.id,
+			kitId = attacker and kitIdOf(attacker) or nil,
+			amount = amount,
+			finisher = opts.finisher or false,
+			position = vec(victimPos),
+			direction = vec(direction),
+		})
+	end
+
+	if victim.hp <= 0 then
+		CombatService.ko(victim, attacker, "hit")
+		return "ko"
+	end
+	return reduced and "blocked" or "hit"
+end
+
+----------------------------------------------------------------- M1
 function CombatService.attack(actor)
 	local ok, reason = CombatService.canAct(actor)
 	if not ok then
 		return false, reason
+	end
+	local kit = SlotService.activeKit(actor)
+	if not kit then
+		return false, "no_kit"
 	end
 	local now = Roster.now()
 	if now < actor.attackReadyAt then
 		return false, "cooldown"
 	end
 
-	if now <= actor.comboAt + Config.Combat.ComboWindow then
+	local cfg = Config.Combat
+	if now <= actor.comboAt + cfg.ComboWindow and actor.combo > 0 then
 		actor.combo = actor.combo + 1
-		if actor.combo > Config.Combat.ComboHits then
+		if actor.combo > cfg.ComboHits then
 			actor.combo = 1
 		end
 	else
 		actor.combo = 1
 	end
 	actor.comboAt = now
-	actor.attackReadyAt = now + Config.Combat.AttackCooldown
+	local index = actor.combo
+	local isFinisher = index >= cfg.ComboHits
+	actor.attackReadyAt = now + (isFinisher and cfg.FinisherRecovery or cfg.AttackCooldown)
+	actor.guardUntil = 0
 
-	local pos = Roster.position(actor)
-	local facing = lookVector(actor, nil)
-	local best, bestDist = nil, math.huge
-	for _, other in ipairs(Roster.aliveActors()) do
-		if other ~= actor then
-			local delta = Roster.position(other) - pos
-			local dist = delta.Magnitude
-			if dist <= Config.Combat.Range and dist > 0.01 then
-				local dot = facing:Dot(delta.Unit)
-				if dot >= Config.Combat.FacingDot and dist < bestDist then
-					best, bestDist = other, dist
-				end
-			end
-		end
+	local target = nearestInCone(actor, kit.m1.range)
+	local _, origin = lookVector(actor)
+	Net.fireAll("Fx", {
+		kind = "swing",
+		id = actor.id,
+		kitId = kit.id,
+		index = index,
+		finisher = isFinisher,
+		position = vec(origin),
+	})
+	local result = "miss"
+	if target then
+		local dmgMul = SlotService.mods(actor)
+		result = CombatService.damage(actor, target, kit.m1.dmg[index] * dmgMul, {
+			kind = "m1",
+			tier = isFinisher and "heavy" or "light",
+			finisher = isFinisher,
+			knock = isFinisher and kit.m1.knock or cfg.LightKnockback,
+			launch = isFinisher and 12 or 4,
+		})
 	end
-
-	if not best then
-		Net.fireAll("Fx", { kind = "swing", id = actor.id })
-		return true, nil
+	if isFinisher then
+		actor.combo = 0
 	end
-
-	local isFinal = actor.combo >= Config.Combat.ComboHits
-	local result = CombatService.applyHit(actor, best, isFinal)
 	return true, result
 end
 
-function CombatService.applyHit(attacker, victim, isFinal)
-	local now = Roster.now()
-	if not victim or not victim.alive then
-		return "miss"
+----------------------------------------------------------------- 스킬 아키타입
+-- 각 함수는 선딜 뒤 실행된다. look 은 시전 시점 방향을 고정해 쓴다.
+local ARCHETYPES = {}
+
+local function skillOpts(skill, extra)
+	local opts = {
+		kind = "skill",
+		tier = "heavy",
+		guardBreak = skill.guardBreak,
+		knock = skill.knock,
+		launch = 12,
+	}
+	for key, value in pairs(extra or {}) do
+		opts[key] = value
 	end
-	if now < victim.invulnUntil then
-		return "miss"
-	end
+	return opts
+end
 
-	local pos = Roster.position(victim)
-	local stats = Roster.effective(attacker)
-
-	-- 퍼펙트 가드 (0.25초 이내)
-	if Roster.isGuarding(victim) then
-		local perfect = (now - victim.guardStart) <= Config.Combat.PerfectGuardWindow
-		if perfect then
-			attacker.stunUntil = now + Config.Combat.StunTime
-			attacker.attackReadyAt = now + Config.Combat.StunTime
-			-- 공격자 코인에서만 이전한다. 0코인 공격자는 이전 없이 스턴·게이지·토큰만 준다(코인 발행 금지).
-			local moved = Roster.transfer(attacker, victim, Config.Combat.PerfectGuardCoins, "perfect_guard")
-			victim.perfectGuards = (victim.perfectGuards or 0) + 1
-			SpinService.charge(victim, Config.Spin.Charge.perfectGuard)
-			SpinService.grantToken(victim, "perfect_guard")
-			Net.fireAll("Fx", {
-				kind = "perfect",
-				attacker = attacker.id,
-				victim = victim.id,
-				coins = moved,
-				position = { pos.X, pos.Y, pos.Z },
-			})
-			return "perfect"
-		end
-		attacker.attackReadyAt = now + 0.2
-		Net.fireAll("Fx", {
-			kind = "block",
-			attacker = attacker.id,
-			victim = victim.id,
-			position = { pos.X, pos.Y, pos.Z },
-		})
-		return "block"
-	end
-
-	local ranks = Roster.ranks(true)
-	local isLeader = victim.rank == 1
-	local victimStats = Roster.effective(victim)
-	local protect = math.min(1, victimStats.guardLoss)
-	local amount = Roster.transfer(victim, attacker, Roster.stealAmount(victim, isLeader, protect), "steal")
-	if amount > 0 and stats.burn > 0 then
-		amount = amount + Roster.transfer(victim, attacker, stats.burn, "burn")
-	end
-
-	SpinService.charge(attacker, Config.Spin.Charge.hit)
-	SpinService.charge(victim, Config.Spin.Charge.victim)
-
-	-- 무피격 3연속 타격 → 리롤 토큰
-	attacker.flawless = (attacker.flawless or 0) + 1
-	if attacker.flawless >= Config.Combat.FlawlessHitsForToken then
-		attacker.flawless = 0
-		SpinService.grantToken(attacker, "flawless")
-	end
-
-	-- 적의 스핀 중 타격 → 스핀 방해, 리롤 토큰
-	if victim.spinUntil > now then
-		local pending = victim.pendingSpin
-		if pending and not pending.interrupted then
-			pending.interrupted = true
-			SpinService.grantToken(attacker, "spin_break")
-		end
-	end
-
-	victim.invulnUntil = now + 0.25
-
-	local dir = (Roster.position(victim) - Roster.position(attacker))
-	dir = dir.Magnitude > 0.01 and dir.Unit or Vector3.new(0, 0, 1)
-	local power = isFinal and Config.Combat.KnockbackFinal or Config.Combat.Knockback
-	power = power * (1 + stats.knockback)
-	if isLeader then
-		power = power + Config.Combat.KnockbackLeaderBonus
-	end
-	local vertical = isFinal and 18 or 10
-	if isFinal and stats.blast then
-		vertical = vertical + 14
-	end
-
-	if victim.isBot then
-		victim.bot.vel = (dir * power + Vector3.new(0, vertical * 0.5, 0)) * Config.Bot.KnockbackResist
-	else
-		setPlayerVelocity(victim, dir * power + Vector3.new(0, vertical, 0))
-	end
-
+-- 첫 적중 대상 하나를 맞히는 투사체/펀치 (projectile_snap, projectile_blast)
+local function firstHitProjectile(actor, kit, skill, dmgMul, look)
+	local origin = Roster.position(actor)
+	local hits = enemiesAlongLine(actor, origin, look, skill.range, skill.width)
+	local first = hits[1]
+	local landed = first and first.actor or nil
+	local endAlong = first and first.along or skill.range
 	Net.fireAll("Fx", {
-		kind = isFinal and "hit_final" or "hit",
-		attacker = attacker.id,
-		victim = victim.id,
-		amount = amount,
-		position = { pos.X, pos.Y, pos.Z },
+		kind = "skill_fx",
+		archetype = skill.archetype,
+		id = actor.id,
+		kitId = kit.id,
+		position = vec(origin),
+		direction = vec(look),
+		length = endAlong,
+	})
+	if landed then
+		CombatService.damage(actor, landed, skill.damage * dmgMul, skillOpts(skill, { direction = look }))
+	end
+	return landed and 1 or 0
+end
+ARCHETYPES.projectile_snap = firstHitProjectile
+ARCHETYPES.projectile_blast = firstHitProjectile
+
+-- 일직선 초고속 돌진 베기: 경로상 모든 적을 베고 끝점으로 이동
+ARCHETYPES.dash_slash = function(actor, kit, skill, dmgMul, look)
+	local origin = Roster.position(actor)
+	local hits = enemiesAlongLine(actor, origin, look, skill.range, skill.width)
+	Net.fireAll("Fx", {
+		kind = "skill_fx",
+		archetype = skill.archetype,
+		id = actor.id,
+		kitId = kit.id,
+		position = vec(origin),
+		direction = vec(look),
+		length = skill.range,
+	})
+	local count = 0
+	for _, entry in ipairs(hits) do
+		local result = CombatService.damage(actor, entry.actor, skill.damage * dmgMul, skillOpts(skill, { direction = look }))
+		if result ~= "miss" then
+			count = count + 1
+		end
+	end
+	local limit = Config.Arena.FfaRadius - 3
+	local target = origin + look * skill.range
+	local planar = flat(target)
+	if planar.Magnitude > limit then
+		planar = planar.Unit * limit
+		target = Vector3.new(planar.X, origin.Y, planar.Z)
+	end
+	placeActor(actor, target)
+	return count
+end
+
+-- 돌진 후 반경 폭발 (dash_blast)
+ARCHETYPES.dash_blast = function(actor, kit, skill, dmgMul, look)
+	local origin = Roster.position(actor)
+	local limit = Config.Arena.FfaRadius - 4
+	local target = origin + look * skill.range
+	local planar = flat(target)
+	if planar.Magnitude > limit then
+		planar = planar.Unit * limit
+		target = Vector3.new(planar.X, origin.Y, planar.Z)
+	end
+	local travel = 0.30
+	setVelocity(actor, look * (skill.range / travel) + Vector3.new(0, 4, 0))
+	Net.fireAll("Fx", {
+		kind = "skill_fx",
+		archetype = skill.archetype,
+		id = actor.id,
+		kitId = kit.id,
+		position = vec(origin),
+		direction = vec(look),
+		length = skill.range,
+	})
+	CombatService.schedule(Roster.now() + travel, function()
+		if not actor.alive then
+			return
+		end
+		Net.fireAll("Fx", { kind = "blast", position = vec(target), radius = skill.radius, kitId = kit.id })
+		for _, other in ipairs(Roster.aliveActors()) do
+			if other ~= actor then
+				local delta = flat(Roster.position(other) - target)
+				if delta.Magnitude <= skill.radius then
+					CombatService.damage(actor, other, skill.damage * dmgMul, skillOpts(skill, {
+						direction = flatUnit(delta, look),
+					}))
+				end
+			end
+		end
+	end)
+	return 0
+end
+
+-- 체인을 던져 첫 적중 대상을 눈앞으로 끌어와 띄운다 (grapple_pull)
+ARCHETYPES.grapple_pull = function(actor, kit, skill, dmgMul, look)
+	local origin = Roster.position(actor)
+	local hits = enemiesAlongLine(actor, origin, look, skill.range, skill.width)
+	local first = hits[1]
+	Net.fireAll("Fx", {
+		kind = "skill_fx",
+		archetype = skill.archetype,
+		id = actor.id,
+		kitId = kit.id,
+		position = vec(origin),
+		direction = vec(look),
+		length = first and first.along or skill.range,
+	})
+	if not first then
+		return 0
+	end
+	local victim = first.actor
+	local guarded = Roster.isGuarding(victim) and facingAttacker(victim, actor) and not skill.guardBreak
+	if not guarded and Roster.now() >= victim.invulnUntil then
+		local pullTo = origin + look * skill.pullGap
+		placeActor(victim, Vector3.new(pullTo.X, Roster.position(victim).Y, pullTo.Z))
+	end
+	CombatService.damage(actor, victim, skill.damage * dmgMul, skillOpts(skill, { direction = look, launch = 24 }))
+	return 1
+end
+
+function CombatService.skill(actor)
+	local ok, reason = CombatService.canAct(actor)
+	if not ok then
+		return false, reason
+	end
+	local kit = SlotService.activeKit(actor)
+	if not kit then
+		return false, "no_kit"
+	end
+	local now = Roster.now()
+	local slot = actor.activeSlot
+	if now < (actor.skillReadyAt[slot] or 0) then
+		return false, "cooldown"
+	end
+	local skill = kit.skill
+	local run = ARCHETYPES[skill.archetype]
+	if not run then
+		return false, "no_archetype"
+	end
+	local dmgMul, cdMul = SlotService.mods(actor)
+	actor.skillReadyAt[slot] = now + skill.cd * cdMul
+	actor.guardUntil = 0
+	actor.combo = 0
+	local look = lookVector(actor)
+	local windup = skill.windup or 0
+	actor.castUntil = now + windup
+	Net.fireAll("Fx", { kind = "skill_cast", id = actor.id, kitId = kit.id, archetype = skill.archetype })
+	CombatService.schedule(now + windup, function()
+		if actor.alive and Roster.actors[actor.id] == actor then
+			run(actor, kit, skill, dmgMul, look)
+		end
+	end)
+	return true
+end
+
+----------------------------------------------------------------- 궁극기
+function CombatService.ult(actor)
+	local ok, reason = CombatService.canAct(actor)
+	if not ok then
+		return false, reason
+	end
+	local kit = SlotService.activeKit(actor)
+	if not kit then
+		return false, "no_kit"
+	end
+	if actor.ultGauge < Config.Combat.UltGaugeMax then
+		return false, "gauge"
+	end
+	local ult = kit.ult
+	local now = Roster.now()
+	local look, origin = lookVector(actor)
+
+	local victim = nil
+	if ult.type == "grab" then
+		victim = nearestInCone(actor, ult.range)
+		if not victim then
+			-- 포착 대상이 없으면 게이지를 아끼도록 시전하지 않는다
+			return false, "no_target"
+		end
+	end
+
+	local dmgMul = SlotService.mods(actor)
+	actor.ultGauge = 0
+	actor.guardUntil = 0
+	actor.combo = 0
+	actor.cutsceneUntil = now + ult.duration
+	actor.invulnUntil = math.max(actor.invulnUntil, now + ult.duration + Config.Combat.UltInvulnPad)
+	if victim then
+		victim.cutsceneUntil = math.max(victim.cutsceneUntil, now + ult.duration)
+		victim.invulnUntil = math.max(victim.invulnUntil, now + ult.duration + Config.Combat.UltInvulnPad)
+		victim.guardUntil = 0
+		victim.combo = 0
+	end
+	actor.pendingUlt = { kitId = kit.id, at = now + ult.impactTime }
+
+	Net.fireAll("Cutscene", {
+		kitId = kit.id,
+		casterId = actor.id,
+		victimId = victim and victim.id or nil,
+		origin = vec(origin),
+		look = vec(look),
+		victimPos = victim and vec(Roster.position(victim)) or nil,
+		duration = ult.duration,
+		impactTime = ult.impactTime,
+		beats = ult.beats,
 	})
 
-	if isFinal and stats.blast then
-		for _, other in ipairs(Roster.aliveActors()) do
-			if other ~= attacker and other ~= victim then
-				local d = (Roster.position(other) - pos).Magnitude
-				if d <= 9 then
-					local push = (Roster.position(other) - pos)
-					push = push.Magnitude > 0.01 and push.Unit or Vector3.new(0, 0, 1)
-					if other.isBot then
-						other.bot.vel = push * 30
-					else
-						setPlayerVelocity(other, push * 30 + Vector3.new(0, 10, 0))
+	CombatService.schedule(now + ult.impactTime, function()
+		actor.pendingUlt = nil
+		local hitCount = 0
+		-- 시전자가 컷씬 중 나갔거나 죽었으면 판정하지 않는다
+		if actor.alive and Roster.actors[actor.id] == actor then
+			if ult.type == "grab" then
+				if victim and victim.alive then
+					local direction = flatUnit(Roster.position(victim) - Roster.position(actor), look)
+					local result = CombatService.damage(actor, victim, ult.damage * dmgMul, {
+						kind = "ult",
+						tier = "ult",
+						force = true,
+						ignoreGuard = true,
+						knock = ult.knock,
+						launch = 28,
+						stun = Config.Combat.FinisherStun,
+						direction = direction,
+					})
+					if result ~= "miss" then
+						hitCount = 1
+					end
+				end
+			elseif ult.type == "beam" then
+				local targets = enemiesAlongLine(actor, origin, look, ult.range, ult.width / 2)
+				for _, entry in ipairs(targets) do
+					local result = CombatService.damage(actor, entry.actor, ult.damage * dmgMul, {
+						kind = "ult",
+						tier = "ult",
+						ignoreGuard = true,
+						knock = ult.knock,
+						launch = 24,
+						stun = Config.Combat.FinisherStun,
+						direction = look,
+					})
+					if result ~= "miss" then
+						hitCount = hitCount + 1
 					end
 				end
 			end
 		end
-		Net.fireAll("Fx", { kind = "blast", position = { pos.X, pos.Y, pos.Z } })
-	end
-
-	return amount
+		Telemetry.record("ult_cast", {
+			userId = actor.player and actor.player.UserId or 0,
+			kitId = kit.id,
+			rarity = kit.rarity,
+			mode = actor.mode,
+			hitCount = hitCount,
+		}, actor.player)
+	end)
+	return true, victim
 end
 
+----------------------------------------------------------------- 가드 · 대시
 function CombatService.guard(actor, pressed)
+	if not pressed then
+		actor.guardUntil = 0
+		return true
+	end
 	local ok = CombatService.canAct(actor)
 	if not ok then
 		return false
 	end
 	local now = Roster.now()
-	if pressed then
-		actor.guardStart = now
-		actor.guardUntil = now + Config.Combat.GuardMaxHold
-	else
-		actor.guardUntil = 0
-	end
+	actor.guardStart = now
+	actor.guardUntil = now + Config.Combat.GuardMaxHold
 	return true
 end
 
 function CombatService.dash(actor, direction)
-	local ok = CombatService.canAct(actor)
+	local ok, reason = CombatService.canAct(actor)
 	if not ok then
-		return false
+		return false, reason
 	end
 	local now = Roster.now()
 	if now < actor.dashReadyAt then
 		return false, "cooldown"
 	end
-	local stats = Roster.effective(actor)
-	actor.dashReadyAt = now + Config.Combat.DashCooldown * (1 - stats.dashCd)
-	actor.invulnUntil = now + Config.Combat.DashInvuln
+	actor.dashReadyAt = now + Config.Combat.DashCooldown
+	actor.invulnUntil = math.max(actor.invulnUntil, now + Config.Combat.DashInvuln)
+	actor.guardUntil = 0
 
 	local dir = direction
 	if type(dir) ~= "table" then
-		dir = lookVector(actor, nil)
+		dir = lookVector(actor)
 	else
-		dir = Vector3.new(dir[1] or 0, 0, dir[3] or 0)
+		dir = Vector3.new(tonumber(dir[1]) or 0, 0, tonumber(dir[3]) or 0)
 		if dir.Magnitude < 0.05 then
-			dir = lookVector(actor, nil)
+			dir = lookVector(actor)
 		else
 			dir = dir.Unit
 		end
 	end
-
-	if actor.isBot then
-		actor.bot.vel = dir * Config.Combat.DashPower
-	else
-		setPlayerVelocity(actor, dir * Config.Combat.DashPower + Vector3.new(0, Config.Combat.DashVertical, 0))
-	end
-	Net.fireAll("Fx", { kind = "dash", id = actor.id })
+	setVelocity(actor, dir * Config.Combat.DashPower + Vector3.new(0, Config.Combat.DashVertical, 0))
+	Net.fireAll("Fx", { kind = "dash", id = actor.id, position = vec(Roster.position(actor)), direction = vec(dir) })
 	return true
 end
 
--- 낙하·속도 적용·경직 정리
+----------------------------------------------------------------- 틱
+local function recentAttacker(actor)
+	local now = Roster.now()
+	if actor.lastHitBy and now - actor.lastHitAt <= Config.FFA.KoAssistWindow then
+		local killer = Roster.byId(actor.lastHitBy)
+		if killer ~= actor then
+			return killer
+		end
+	end
+	return nil
+end
+
 function CombatService.update(dt)
 	local now = Roster.now()
+
+	-- 예약된 판정 실행(시간 순). 실행 중 새로 예약된 것은 다음 틱 이후.
+	if #jobs > 0 then
+		local due, rest = {}, {}
+		for _, job in ipairs(jobs) do
+			if job.at <= now then
+				table.insert(due, job)
+			else
+				table.insert(rest, job)
+			end
+		end
+		jobs = rest
+		table.sort(due, function(a, b)
+			return a.at < b.at
+		end)
+		for _, job in ipairs(due) do
+			job.fn()
+		end
+	end
+
 	for _, actor in ipairs(Roster.all()) do
 		if actor.alive then
 			local pos = Roster.position(actor)
 			if pos.Y < Config.Arena.VoidY then
-				Roster.gain(actor, -math.min(actor.coin, Config.Combat.VoidPenalty), "void")
-				if actor.isBot then
-					actor.bot.pos = Vector3.new(0, Config.Arena.FloorY + 4, 0)
-					actor.bot.vel = Vector3.new(0, 0, 0)
-				else
-					local character = actor.player and actor.player.Character
-					local hrp = character and character:FindFirstChild("HumanoidRootPart")
-					if hrp then
-						pcall(function()
-							hrp.CFrame = CFrame.new(0, Config.Arena.FloorY + 6, 0)
-						end)
-					end
-				end
-				Net.fireAll("Fx", { kind = "fall", id = actor.id })
-			end
-
-			if not actor.isBot then
+				CombatService.ko(actor, recentAttacker(actor), "void")
+			elseif not actor.isBot then
 				local character = actor.player and actor.player.Character
 				local humanoid = character and character:FindFirstChild("Humanoid")
 				if humanoid then
-					local stats = Roster.effective(actor)
-					local speed = CombatService.BASE_WALKSPEED * (1 + stats.speed)
+					local speed = CombatService.BASE_WALKSPEED
 					if Roster.isGuarding(actor) then
 						speed = speed * 0.6
 					end
-					if now < actor.stunUntil then
+					if now < actor.stunUntil or now < actor.cutsceneUntil or now < actor.castUntil then
 						speed = 0
 					end
 					pcall(function()
@@ -335,7 +739,9 @@ function CombatService.update(dt)
 	end
 end
 
+-- 서바이벌(Step 3) 호환: 전투 상태 초기화
 function CombatService.reset()
+	jobs = {}
 	for _, actor in ipairs(Roster.all()) do
 		actor.combo = 0
 		actor.flawless = 0
@@ -343,6 +749,9 @@ function CombatService.reset()
 		actor.stunUntil = 0
 		actor.attackReadyAt = 0
 		actor.dashReadyAt = 0
+		actor.cutsceneUntil = 0
+		actor.castUntil = 0
+		actor.pendingUlt = nil
 	end
 end
 

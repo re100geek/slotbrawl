@@ -1,8 +1,8 @@
 --[[
-	SLOTBRAWL · 서버 부트스트랩
+	SLOTBRAWL · 서버 부트스트랩 (V2)
 
-	아레나 생성 → 원격 이벤트 → 참가자 연결 → Heartbeat 로 매치 진행.
-	모든 판정(공격/코인/스핀)은 이 서버 코드에서 확정된다.
+	아레나(FFA 광장) 생성 → 원격 이벤트 → 참가자 연결 → Heartbeat 로 FFA 진행.
+	접속 즉시 참전한다. 모든 판정(공격/스킬/궁극기/슬롯 롤/KO)은 이 서버 코드에서 확정된다.
 ]]
 
 local Players = game:GetService("Players")
@@ -16,36 +16,33 @@ local ServerFolder = script.Parent:WaitForChild("Server")
 local Net = require(ServerFolder:WaitForChild("Net"))
 local Roster = require(ServerFolder:WaitForChild("Roster"))
 local ArenaBuilder = require(ServerFolder:WaitForChild("ArenaBuilder"))
+local SlotService = require(ServerFolder:WaitForChild("SlotService"))
 local CombatService = require(ServerFolder:WaitForChild("CombatService"))
-local SpinService = require(ServerFolder:WaitForChild("SpinService"))
-local MatchService = require(ServerFolder:WaitForChild("MatchService"))
-local Telemetry = require(ServerFolder:WaitForChild("Telemetry"))
+local FfaService = require(ServerFolder:WaitForChild("FfaService"))
 
 Net.setup()
-ArenaBuilder.build()
-MatchService.startLobby()
+ArenaBuilder.buildFfa()
+FfaService.start()
 
-print(string.format("[SLOTBRAWL] server boot %s · arena r%d", Config.Version, ArenaBuilder.radius))
+print(string.format("[SLOTBRAWL] server boot %s · mode %s · arena r%d", Config.Version, Config.DefaultMode, ArenaBuilder.radius))
 
 local lastActionAt = {}
 
 local function attachCharacter(player)
-	local connection
-	connection = player.CharacterAdded:Connect(function()
+	player.CharacterAdded:Connect(function()
 		task.delay(0.15, function()
-			MatchService.onCharacterAdded(player)
+			FfaService.onCharacterAdded(player)
 		end)
 	end)
 	if player.Character then
 		task.delay(0.15, function()
-			MatchService.onCharacterAdded(player)
+			FfaService.onCharacterAdded(player)
 		end)
 	end
-	return connection
 end
 
 local function onPlayerAdded(player)
-	MatchService.onPlayerAdded(player)
+	FfaService.onPlayerAdded(player)
 	attachCharacter(player)
 end
 
@@ -55,19 +52,11 @@ for _, player in ipairs(Players:GetPlayers()) do
 end
 
 Players.PlayerRemoving:Connect(function(player)
-	local actor = Roster.removePlayer(player)
-	-- 탈락(낙하) 후 라운드/정산 중에 나가면 이탈 계측. 늦게 들어온 관전자(eliminatedAt = 0)는 제외.
-	if actor and not actor.alive and actor.eliminatedAt > 0
-		and (Roster.phase == "round" or Roster.phase == "settle") then
-		Telemetry.record("elimination_quit", {
-			userId = player.UserId,
-			roundIndex = Roster.roundIndex,
-			secondsAfterElim = math.floor((Roster.now() - actor.eliminatedAt) * 10 + 0.5) / 10,
-		}, player)
-	end
+	FfaService.onPlayerRemoving(player)
 	lastActionAt[player] = nil
 end)
 
+-- 클라이언트 입력은 "요청"일 뿐이다. 가능 여부와 결과는 서버 서비스가 정한다.
 local actionRemote = Net.get("Action")
 actionRemote.OnServerEvent:Connect(function(player, action, arg)
 	if type(action) ~= "string" then
@@ -87,19 +76,21 @@ actionRemote.OnServerEvent:Connect(function(player, action, arg)
 
 	if action == "attack" then
 		CombatService.attack(actor)
+	elseif action == "skill" then
+		CombatService.skill(actor)
+	elseif action == "ult" then
+		CombatService.ult(actor)
+	elseif action == "slot" then
+		SlotService.switchSlot(actor, arg)
 	elseif action == "guard" then
 		CombatService.guard(actor, true)
 	elseif action == "guard_off" then
 		CombatService.guard(actor, false)
 	elseif action == "dash" then
 		CombatService.dash(actor, arg)
-	elseif action == "spin" then
-		SpinService.spin(actor)
-	elseif action == "reroll" then
-		SpinService.reroll(actor, arg)
 	end
 end)
 
 RunService.Heartbeat:Connect(function(dt)
-	MatchService.update(math.min(dt, 0.1))
+	FfaService.update(math.min(dt, 0.1))
 end)

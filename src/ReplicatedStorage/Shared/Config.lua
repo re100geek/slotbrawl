@@ -1,13 +1,15 @@
 --[[
-	SLOTBRAWL · 밸런스 설정 (M0 + M1 프로토타입)
+	SLOTBRAWL · 밸런스 설정 (V2 Step 1)
 
-	기획안 9장 "설정 값 분리" 원칙: 밸런스 수치는 전부 이 파일에 모은다.
-	여기 값만 고치면 스핀 확률·전투·코인·라운드가 한 번에 바뀐다.
+	"설정 값 분리" 원칙: 밸런스 수치는 전부 이 파일에 모은다(키트별 수치는 KitTable.lua).
+	V2: FFA / SlotRoll / Combat / Arena / Bot / Fx 가 접속 즉시 난전 모드의 수치다.
+	Match / Coin / Event / Spin 섹션은 Step 3 (8인 서바이벌 분리)에서 재사용하므로 그대로 둔다.
 ]]
 
 local Config = {}
 
-Config.Version = "v0.1.0-m1"
+Config.Version = "v2.0.0-step1"
+Config.DefaultMode = "ffa"
 Config.GameName = "SLOTBRAWL"
 
 -- 매치 ---------------------------------------------------------------
@@ -35,38 +37,60 @@ Config.Arena = {
 	Radius = 44,
 	FloorY = 0,
 	FloorThickness = 2,
-	VoidY = -22,
-	SpawnRadius = 20,
+	VoidY = -30,
+	-- 8인 서바이벌(Step 3) 전용 패드 반지름. FFA 패드는 SpawnRadius.
+	SurvivalSpawnRadius = 20,
 	CenterRadius = 8.5,
 	TileCount = 16,
 	TileOpenPerRound = 2,
+
+	-- V2 FFA 광장(Zone A)
+	FfaRadius = 80,
+	SpawnRadius = 46,
+	SpawnPads = 8,
+	PropRespawnTime = 12, -- Step 2 (파괴 프롭) 에서 사용
+	-- 외곽 담장이 열린 낙하 절벽 2곳(각도 deg, 폭 deg). 링아웃 재미용.
+	CliffGaps = { { center = 90, width = 34 }, { center = 270, width = 34 } },
 }
 
 -- 전투 ---------------------------------------------------------------
 Config.Combat = {
+	-- 서바이벌(Step 3)에서 쓰는 기존 키
 	Range = 7.5,
-	FacingDot = 0.2,
-	AttackCooldown = 0.36,
-	ComboHits = 3,
-	ComboWindow = 1.2,
 	Knockback = 28,
 	KnockbackFinal = 54,
 	KnockbackLeaderBonus = 6,
 	StunTime = 0.55,
-	GuardMaxHold = 3,
 	GuardRange = 1.15,
-	PerfectGuardWindow = 0.25,
 	PerfectGuardCoins = 2,
-	DashCooldown = 3,
-	DashPower = 62,
 	DashVertical = 8,
-	DashInvuln = 0.28,
 	StealPercent = 0.10,
 	StealMin = 1,
 	StealMax = 3,
 	StealMaxLeader = 4,
 	FlawlessHitsForToken = 3,
 	VoidPenalty = 3,
+
+	-- V2 공용 전투 골격
+	FacingDot = 0.25,
+	ComboHits = 4,
+	ComboWindow = 1.1,
+	AttackCooldown = 0.30,
+	FinisherRecovery = 0.55,
+	HitStun = 0.35,
+	FinisherStun = 0.55,
+	GuardDamageMul = 0.15,
+	GuardMaxHold = 3.5,
+	PerfectGuardWindow = 0.25,
+	PerfectGuardStun = 0.70,
+	DashCooldown = 2.5,
+	DashPower = 68,
+	DashInvuln = 0.25,
+	UltGaugeMax = 100,
+	UltCharge = { hit = 5, skill = 10, victim = 4, perfectGuard = 18, ko = 25, perSecond = 0.8 },
+	-- 스펙 표에 없는 구현 기본값: 1~3타 약 넉백, 궁극기 직후 추가 무적 여유
+	LightKnockback = 14,
+	UltInvulnPad = 0.30,
 }
 
 -- 코인 ---------------------------------------------------------------
@@ -139,16 +163,22 @@ Config.Spin = {
 
 -- 봇 ----------------------------------------------------------------
 Config.Bot = {
+	-- 서바이벌(Step 3) 기존 키
 	Count = 7,
 	Speed = 15,
 	ChaseCoinBias = 0.62,
-	GuardChance = 0.22,
 	SpinAtGauge = 96,
-	ThinkInterval = 0.25,
 	AttackRange = 6.2,
 	AttackCooldown = 0.75,
 	KnockbackResist = 0.7,
-	Names = { "Sparky", "Bolt", "Cog", "Zapp", "Tinny", "Fizz", "Gizmo" },
+
+	-- V2 FFA 아바타 봇
+	WalkSpeed = 16,
+	ThinkInterval = 0.25,
+	SkillChance = 0.35,
+	UltChance = 0.40,
+	GuardChance = 0.20,
+	Names = { "Brawler_01", "Brawler_02", "Brawler_03", "Brawler_04", "Brawler_05", "Brawler_06", "Brawler_07" },
 }
 
 -- 필드 이벤트 -------------------------------------------------------
@@ -159,6 +189,51 @@ Config.Event = {
 	CoinRain = { count = 10, duration = 12 },
 	GiantCoin = { value = 10, lifetime = 14 },
 	SpinRush = { charge = 30 },
+}
+
+-- V2: 접속 즉시 자유 난전(FFA) ----------------------------------------------
+Config.FFA = {
+	MaxHP = 100,
+	RespawnTime = 2.5,
+	SpawnProtection = 1.5,
+	KoAssistWindow = 6.0,
+	KoHeal = 25,
+	KoUltCharge = 25,
+	MinActors = 6,
+	HudHz = 5,
+}
+
+-- V2: 30초 자동 3슬롯 롤 ------------------------------------------------------
+Config.SlotRoll = {
+	SlotCount = 3,
+	Interval = 30,
+	MinKeepSeconds = 5,
+	SwapCooldown = 0.15,
+	-- 합 100. 3슬롯 롤당 Mythic >= 1 확률 = 1 - 0.97^3 = 8.73%
+	Weights = { common = 44, uncommon = 28, rare = 16, epic = 9, mythic = 3 },
+	PityRolls = 10,
+	PityMythicShare = 0.25,
+	PairDmgBonus = 0.15,
+	PairCdReduce = 0.15,
+	TripleDmgBonus = 0.30,
+	TripleCdReduce = 0.25,
+	TripleUltFill = 100,
+}
+
+-- V2: 클라이언트 타격감 · 슬롯 롤 연출 ---------------------------------------
+Config.Fx = {
+	BaseFov = 72,
+	Hitstop = { light = 0.04, heavy = 0.08, ult = 0.14 },
+	Shake = { light = 0.25, heavy = 0.65, ult = 1.25 },
+	FovPunch = { light = 2, heavy = 5, ult = 10 },
+	MaxDebrisParts = 40,
+	DebrisLife = 3.5,
+	DustLife = 0.45,
+	SparkLife = 0.22,
+	-- 슬롯 롤: 릴이 도는 시간(첫 슬롯이 멈추는 시각)과 왼쪽부터 하나씩 멈추는 간격
+	RollFirstStop = 0.45,
+	RollStagger = 0.22,
+	RollPopScale = 1.38,
 }
 
 return Config

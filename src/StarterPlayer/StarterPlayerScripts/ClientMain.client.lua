@@ -1,7 +1,8 @@
 --[[
-	SLOTBRAWL · 클라이언트 진입점
+	SLOTBRAWL · 클라이언트 진입점 (V2)
 
-	Remote 를 받아 HUD·릴·연출·입력을 연결한다. 게임 판정은 전부 서버.
+	Remote 를 받아 HUD · 타격감(Fx) · 궁극기 컷씬 · 입력을 연결한다. 게임 판정은 전부 서버.
+	Fx.step / Cutscene.step 은 카메라 갱신 직후(Camera 우선순위 + 1)에 돌려 쉐이크가 덮어써지지 않게 한다.
 ]]
 
 local Players = game:GetService("Players")
@@ -13,19 +14,22 @@ local playerGui = player:WaitForChild("PlayerGui")
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local actionRemote = remotes:WaitForChild("Action")
 local stateRemote = remotes:WaitForChild("State")
-local spinRemote = remotes:WaitForChild("Spin")
 local fxRemote = remotes:WaitForChild("Fx")
 local announceRemote = remotes:WaitForChild("Announce")
+local cutsceneRemote = remotes:WaitForChild("Cutscene")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
 
 local Controllers = script.Parent:WaitForChild("Controllers")
 local Hud = require(Controllers:WaitForChild("Hud"))
 local Input = require(Controllers:WaitForChild("Input"))
-local Reels = require(Controllers:WaitForChild("Reels"))
 local Fx = require(Controllers:WaitForChild("Fx"))
+local Cutscene = require(Controllers:WaitForChild("Cutscene"))
 
 local refs = Hud.build(playerGui)
-local reels = Reels.new(refs, actionRemote)
 local fx = Fx.new(refs)
+local cutscene = Cutscene.new(playerGui, fx)
 
 local function moveDirection()
 	local character = player.Character
@@ -43,44 +47,71 @@ stateRemote.OnClientEvent:Connect(function(state)
 	Hud.update(refs, state)
 end)
 
-spinRemote.OnClientEvent:Connect(function(payload)
-	if payload and payload.applied then
-		reels.onRerollResult(payload)
-		return
-	end
-	reels.onSpin(payload)
-end)
-
 fxRemote.OnClientEvent:Connect(function(payload)
 	fx.handle(payload)
+	-- KO 는 Humanoid 를 죽이지 않으므로 Died 가 오지 않는다: 내가 KO 되면 여기서 카메라를 돌려준다
+	if payload and payload.kind == "ko" and payload.victim == ("P:" .. tostring(player.UserId)) then
+		cutscene.abort()
+	end
 end)
 
 announceRemote.OnClientEvent:Connect(function(payload)
-	if payload and (payload.kind == "lobby" or payload.kind == "results") then
-		reels.clear()
-	end
 	fx.announce(payload)
 end)
 
--- 카메라: 약간 높은 3인칭 (아레나 전체가 보이게)
+cutsceneRemote.OnClientEvent:Connect(function(payload)
+	cutscene.play(payload)
+end)
+
+-- 카메라: 기본 FOV 와 HUD 배치
 local function setupCamera()
 	local camera = workspace.CurrentCamera
 	if camera then
 		pcall(function()
-			camera.FieldOfView = 78
+			camera.FieldOfView = Config.Fx.BaseFov
 		end)
 		Hud.applyLayout(refs, camera.ViewportSize)
 	end
 end
 
-player.CharacterAdded:Connect(function()
+-- 사망/리스폰 때 컷씬이 카메라를 쥔 채 남지 않도록 즉시 복원한다(안전장치 ②)
+local function watchCharacter(character)
+	local humanoid = character:WaitForChild("Humanoid", 5)
+	if humanoid then
+		humanoid.Died:Connect(function()
+			cutscene.abort()
+		end)
+	end
+end
+
+player.CharacterAdded:Connect(function(character)
+	cutscene.abort()
 	task.wait(0.2)
 	setupCamera()
+	watchCharacter(character)
 end)
+if player.Character then
+	watchCharacter(player.Character)
+end
 setupCamera()
 
-RunService.RenderStepped:Connect(function()
-	-- HUD 는 State 이벤트(초당 5회)로 갱신되므로 여기서는 하는 일이 없다.
-end)
+local camera = workspace.CurrentCamera
+if camera then
+	camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+		Hud.applyLayout(refs, camera.ViewportSize)
+	end)
+end
 
-print("[SLOTBRAWL] client ready")
+local function step(dt)
+	fx.step(dt)
+	cutscene.step(dt)
+end
+
+local bound = pcall(function()
+	RunService:BindToRenderStep("SLOTBRAWL_Fx", Enum.RenderPriority.Camera.Value + 1, step)
+end)
+if not bound then
+	RunService.RenderStepped:Connect(step)
+end
+
+print("[SLOTBRAWL] client ready " .. Config.Version)
