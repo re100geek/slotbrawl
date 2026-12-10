@@ -264,6 +264,19 @@ local FFA_COLORS = {
 	leaf = Color3.fromRGB(72, 146, 74),
 	wood = Color3.fromRGB(168, 124, 78),
 	pad = Color3.fromRGB(255, 214, 96),
+	-- V3 전장(도시형 아레나) 팔레트
+	asphalt = Color3.fromRGB(84, 86, 94),
+	concreteLight = Color3.fromRGB(198, 200, 206),
+	line = Color3.fromRGB(238, 238, 232),
+	stage = Color3.fromRGB(164, 166, 174),
+	neon = Color3.fromRGB(96, 226, 214),
+	steel = Color3.fromRGB(196, 202, 212),
+	steelDark = Color3.fromRGB(96, 102, 114),
+	barrier = Color3.fromRGB(186, 178, 160),
+	barrierAlt = Color3.fromRGB(150, 146, 138),
+	crate = Color3.fromRGB(158, 116, 74),
+	crateAlt = Color3.fromRGB(138, 100, 64),
+	leafLight = Color3.fromRGB(94, 170, 90),
 }
 
 ArenaBuilder.ffaRadius = Config.Arena.FfaRadius
@@ -340,63 +353,235 @@ function ArenaBuilder.koSpot()
 	return Vector3.new(0, Config.Arena.FloorY + 46, 0)
 end
 
+--[[
+	전장(Zone A) 구성 — TSB 벤치마크 반영
+
+	  바닥: 아스팔트 기반 + 콘크리트 광장(타일 이음선·링 마킹·레인 라인) + 중앙 단상(낮은 링 + 사방 계단)
+	  엄폐: 콘크리트 배리어 12 · 크레이트 8 · 석재 기둥 4(캡)
+	  외곽: 석재 담장 28조각(낙하 절벽 2곳 개방) + 스틸 상단 캡 + 가로등(PointLight) + 플러드라이트 4
+	  스폰: 패드 8개(반지름 46). 프롭은 패드와 다른 반지름/각도에만 두어 스폰이 갇히지 않는다.
+	외부 에셋 없이 기본 프리미티브 + 기본 재질만 쓴다.
+]]
+
+local FFA_R = Config.Arena.FfaRadius
+
+local function flatPart(props, parent)
+	local p = part(props)
+	p.Parent = parent
+	return p
+end
+
+-- 반지름 r, 도 단위 각도의 위치
+local function polar(deg, r, y)
+	local rad = math.rad(deg)
+	return Vector3.new(math.cos(rad) * r, y or Config.Arena.FloorY, math.sin(rad) * r)
+end
+
 local function buildFfaGround(root)
-	local R = Config.Arena.FfaRadius
 	local floorY = Config.Arena.FloorY
-	local grass = cylinderY({
+
+	-- 1) 아스팔트 바닥(전장을 받치는 기단)
+	local base = cylinderY({
 		Name = "Floor",
 		height = 2,
-		diameter = R * 2,
+		diameter = FFA_R * 2,
 		center = Vector3.new(0, floorY - 1, 0),
-		Color = FFA_COLORS.grass,
-		Material = Enum.Material.Grass,
+		Color = FFA_COLORS.asphalt,
+		Material = Enum.Material.Asphalt,
 	})
-	grass.Parent = root
-	ArenaBuilder.floor = grass
+	base.Parent = root
+	ArenaBuilder.floor = base
 
+	-- 2) 콘크리트 광장(중앙부, 바닥보다 살짝 높은 턱)
 	local plaza = cylinderY({
 		Name = "Plaza",
-		height = 0.4,
-		diameter = 72,
-		center = Vector3.new(0, floorY - 0.15, 0),
+		height = 0.7,
+		diameter = 104,
+		center = Vector3.new(0, floorY, 0),
 		Color = FFA_COLORS.concrete,
 		Material = Enum.Material.Concrete,
 	})
 	plaza.Parent = root
 
-	-- 바닥 균열 장식(얇은 어두운 띠)
-	for i = 1, 6 do
-		local angle = (i - 1) / 6 * math.pi * 2 + 0.3
-		local crack = part({
-			Name = "Crack" .. i,
+	-- 3) 타일 이음선(십자 격자): 콘크리트 판 느낌
+	for i = 1, 4 do
+		local offset = (i - 2.5) * 18
+		flatPart({
+			Name = "TileSeam" .. i,
 			Color = FFA_COLORS.crack,
 			Material = Enum.Material.Concrete,
-			Size = Vector3.new(0.5, 0.06, 9 + (i % 3) * 3),
+			Size = Vector3.new(0.35, 0.06, 100),
 			CanCollide = false,
-			CFrame = CFrame.new(math.cos(angle) * 22, floorY + 0.07, math.sin(angle) * 22)
-				* CFrame.Angles(0, -angle + math.rad(25 * i), 0),
+			CFrame = CFrame.new(offset, floorY + 0.38, 0),
+		}, root)
+		flatPart({
+			Name = "TileSeamZ" .. i,
+			Color = FFA_COLORS.crack,
+			Material = Enum.Material.Concrete,
+			Size = Vector3.new(100, 0.06, 0.35),
+			CanCollide = false,
+			CFrame = CFrame.new(0, floorY + 0.38, offset),
+		}, root)
+	end
+
+	-- 4) 링 마킹: 대시 타일로 그리는 동심원 3겹
+	local rings = {
+		{ r = 18, count = 20, width = 1.4, length = 3.2 },
+		{ r = 34, count = 28, width = 1.3, length = 3.6 },
+		{ r = 50, count = 36, width = 1.2, length = 3.0 },
+	}
+	for idx, ring in ipairs(rings) do
+		for i = 1, ring.count do
+			local deg = (i - 1) / ring.count * 360
+			local pos = polar(deg, ring.r, floorY + 0.4)
+			local dir = Vector3.new(math.cos(math.rad(deg)), 0, math.sin(math.rad(deg)))
+			flatPart({
+				Name = string.format("RingMark%d_%d", idx, i),
+				Color = FFA_COLORS.line,
+				Material = Enum.Material.SmoothPlastic,
+				Size = Vector3.new(ring.length, 0.05, ring.width),
+				CanCollide = false,
+				CFrame = CFrame.new(pos, pos + dir),
+			}, root)
+		end
+	end
+
+	-- 5) 스폰 진입로: 패드에서 중앙으로 이어지는 흰 레인 라인
+	for i = 1, Config.Arena.SpawnPads do
+		local deg = (i - 1) / Config.Arena.SpawnPads * 360 + 360 / (Config.Arena.SpawnPads * 2)
+		local inner = polar(deg, 30, floorY + 0.4)
+		local outer = polar(deg, 58, floorY + 0.4)
+		local mid = (inner + outer) / 2
+		flatPart({
+			Name = "Lane" .. i,
+			Color = FFA_COLORS.line,
+			Material = Enum.Material.SmoothPlastic,
+			Size = Vector3.new(0.9, 0.05, (outer - inner).Magnitude),
+			CanCollide = false,
+			CFrame = CFrame.new(mid, outer),
+		}, root)
+	end
+
+	-- 6) 잔디 패치 4곳(아스팔트 위, 광장 바깥): 회색 일색인 바닥에 색 대비를 준다
+	for i = 1, 4 do
+		local deg = (i - 1) * 90
+		local patch = cylinderY({
+			Name = "GrassPatch" .. i,
+			height = 0.5,
+			diameter = 22,
+			center = polar(deg, 66, floorY - 0.15),
+			Color = FFA_COLORS.grass,
+			Material = Enum.Material.Grass,
+			CanCollide = false,
 		})
-		crack.Parent = root
+		patch.Parent = root
+	end
+
+	-- 7) 중앙 단상: 낮은 링 바닥(0.9) + 네온 테두리 + 사방 2단 계단
+	local stage = cylinderY({
+		Name = "CenterStage",
+		height = 0.9,
+		diameter = 28,
+		center = Vector3.new(0, floorY + 0.45, 0),
+		Color = FFA_COLORS.stage,
+		Material = Enum.Material.Concrete,
+	})
+	stage.Parent = root
+
+	-- 단상 테두리: 원판을 덮지 않고 24개의 네온 틱으로 링만 그린다(발밑이 온통 네온이 되지 않게)
+	for i = 1, 24 do
+		local deg = (i - 1) / 24 * 360
+		local pos = polar(deg, 14.4, floorY + 0.92)
+		local dir = Vector3.new(math.cos(math.rad(deg)), 0, math.sin(math.rad(deg)))
+		flatPart({
+			Name = string.format("StageTick%d", i),
+			Color = FFA_COLORS.neon,
+			Material = Enum.Material.Neon,
+			Size = Vector3.new(2.6, 0.08, 0.5),
+			CanCollide = false,
+			CFrame = CFrame.new(pos, pos + dir),
+		}, root)
+	end
+
+	for i = 1, 4 do
+		local deg = (i - 1) * 90
+		for stepIndex = 1, 2 do
+			local dist = 14 + stepIndex * 2.3
+			local height = (stepIndex == 1) and 0.9 or 0.45
+			flatPart({
+				Name = string.format("StageStep%d_%d", i, stepIndex),
+				Color = FFA_COLORS.concreteLight,
+				Material = Enum.Material.Concrete,
+				Size = Vector3.new(4.6, height, 9),
+				CFrame = CFrame.new(polar(deg, dist, floorY + height / 2)) * CFrame.Angles(0, math.rad(-deg), 0),
+			}, root)
+		end
 	end
 end
 
 local function buildFfaWall(root)
-	local R = Config.Arena.FfaRadius
 	local floorY = Config.Arena.FloorY
 	local segments = 28
-	local chord = 2 * math.pi * R / segments
+	local chord = 2 * math.pi * FFA_R / segments
 	for i = 1, segments do
 		local angle = (i - 0.5) / segments * math.pi * 2
-		local x, z = math.cos(angle) * R, math.sin(angle) * R
+		local x, z = math.cos(angle) * FFA_R, math.sin(angle) * FFA_R
 		if not ArenaBuilder.inCliffGap(x, z, 3) then
-			local wall = part({
+			flatPart({
 				Name = "Wall" .. i,
 				Color = (i % 2 == 0) and FFA_COLORS.stone or FFA_COLORS.stoneDark,
 				Material = Enum.Material.Concrete,
-				Size = Vector3.new(3, 6, chord + 0.6),
-				CFrame = CFrame.new(x, floorY + 3, z) * CFrame.Angles(0, -angle, 0),
-			})
-			wall.Parent = root
+				Size = Vector3.new(3, 7, chord + 0.6),
+				CFrame = CFrame.new(x, floorY + 3.5, z) * CFrame.Angles(0, -angle, 0),
+			}, root)
+
+			-- 상단 캡(스틸) + 하단 걸레받이: 벽의 밋밋한 윗면/아랫면을 정리
+			flatPart({
+				Name = "TopWall" .. i,
+				Color = FFA_COLORS.steel,
+				Material = Enum.Material.Metal,
+				Size = Vector3.new(3.6, 0.5, chord + 1.0),
+				CFrame = CFrame.new(x, floorY + 7.25, z) * CFrame.Angles(0, -angle, 0),
+			}, root)
+			flatPart({
+				Name = "FootWall" .. i,
+				Color = FFA_COLORS.stoneDark,
+				Material = Enum.Material.Concrete,
+				Size = Vector3.new(3.4, 0.9, chord + 0.8),
+				CFrame = CFrame.new(x, floorY + 0.45, z) * CFrame.Angles(0, -angle, 0),
+			}, root)
+
+			if i % 7 == 0 then
+				local post = flatPart({
+					Name = "LampPost" .. i,
+					Color = FFA_COLORS.steel,
+					Material = Enum.Material.Metal,
+					Size = Vector3.new(0.6, 6, 0.6),
+					CFrame = CFrame.new(x * 0.97, floorY + 10, z * 0.97),
+				}, root)
+				pcall(function()
+					local light = Instance.new("PointLight")
+					light.Brightness = 1.4
+					light.Range = 34
+					light.Color = Color3.fromRGB(255, 214, 150)
+					light.Shadows = true
+					light.Parent = post
+				end)
+			end
+		else
+			-- 낙하 절벽 표시: 바닥 끝 경고 스트라이프
+			for stripe = -1, 1 do
+				local side = angle + stripe * 0.09
+				flatPart({
+					Name = string.format("GapMark%d_%d", i, stripe + 2),
+					Color = Color3.fromRGB(255, 196, 64),
+					Material = Enum.Material.Neon,
+					Size = Vector3.new(0.8, 0.06, 5),
+					CanCollide = false,
+					CFrame = CFrame.new(math.cos(side) * (FFA_R - 2), floorY + 0.42, math.sin(side) * (FFA_R - 2))
+						* CFrame.Angles(0, -side, 0),
+				}, root)
+			end
 		end
 	end
 end
@@ -411,74 +596,158 @@ local function buildFfaProps(root)
 	ArenaBuilder.props = folder
 	local floorY = Config.Arena.FloorY
 
-	-- 정적 배치(결정적). Step 2 에서 파괴/12초 리스폰을 붙인다.
+	-- 나무 8 (외곽 링)
 	for i = 1, 8 do
-		local angle = (i - 1) / 8 * math.pi * 2 + 0.2
-		local dist = 58 + (i % 3) * 5
-		local x, z = math.cos(angle) * dist, math.sin(angle) * dist
+		local deg = (i - 1) * 45 + 22.5
+		local dist = 64 + (i % 3) * 4
+		local pos = polar(deg, dist, floorY)
 		local tree = Instance.new("Model")
 		tree.Name = "Tree" .. i
 		tree.Parent = folder
 		local trunk = cylinderY({
-			Name = "Trunk", height = 6, diameter = 1.6,
-			center = Vector3.new(x, floorY + 3, z), Color = FFA_COLORS.bark, Material = Enum.Material.WoodPlanks,
+			Name = "Trunk", height = 7, diameter = 1.7,
+			center = pos + Vector3.new(0, 3.5, 0), Color = FFA_COLORS.bark, Material = Enum.Material.WoodPlanks,
 		})
 		trunk.Parent = tree
-		local crown = part({
+		flatPart({
 			Name = "Crown", Shape = Enum.PartType.Ball, Color = FFA_COLORS.leaf,
-			Size = Vector3.new(7.5, 7.5, 7.5), CFrame = CFrame.new(x, floorY + 8.4, z),
-		})
-		crown.Parent = tree
+			Material = Enum.Material.SmoothPlastic,
+			Size = Vector3.new(8.4, 7.2, 8.4),
+			CFrame = CFrame.new(pos + Vector3.new(0, 9.4, 0)),
+		}, tree)
+		local crown2 = flatPart({
+			Name = "Crown2", Shape = Enum.PartType.Ball, Color = FFA_COLORS.leafLight,
+			Material = Enum.Material.SmoothPlastic,
+			Size = Vector3.new(5.6, 5.2, 5.6),
+			CFrame = CFrame.new(pos + Vector3.new(1.4, 12.2, -1.2)),
+		}, tree)
+		crown2.CanCollide = false
 	end
 
+	-- 벤치 6 (광장 바깥 링)
 	for i = 1, 6 do
-		local angle = (i - 1) / 6 * math.pi * 2 + 0.55
-		local dist = 40 + (i % 2) * 6
-		local x, z = math.cos(angle) * dist, math.sin(angle) * dist
+		local deg = (i - 1) * 60 + 40
+		local pos = polar(deg, 57, floorY)
 		local bench = Instance.new("Model")
 		bench.Name = "Bench" .. i
 		bench.Parent = folder
-		local rot = CFrame.new(x, 0, z) * CFrame.Angles(0, -angle + math.pi / 2, 0)
-		local seat = part({
+		local rot = CFrame.new(pos) * CFrame.Angles(0, -math.rad(deg) + math.pi / 2, 0)
+		flatPart({
 			Name = "Seat", Color = FFA_COLORS.wood, Material = Enum.Material.WoodPlanks,
-			Size = Vector3.new(6, 0.5, 1.8), CFrame = rot * CFrame.new(0, floorY + 1.6, 0),
-		})
-		seat.Parent = bench
-		local back = part({
+			Size = Vector3.new(7, 0.5, 2), CFrame = rot * CFrame.new(0, 1.7, 0),
+		}, bench)
+		flatPart({
 			Name = "Back", Color = FFA_COLORS.wood, Material = Enum.Material.WoodPlanks,
-			Size = Vector3.new(6, 1.4, 0.4), CFrame = rot * CFrame.new(0, floorY + 2.6, -0.8),
-		})
-		back.Parent = bench
-		for side = -1, 1, 2 do
-			local leg = part({
-				Name = "Leg", Color = FFA_COLORS.stoneDark, Material = Enum.Material.Concrete,
-				Size = Vector3.new(0.5, 1.4, 1.6), CFrame = rot * CFrame.new(side * 2.5, floorY + 0.7, 0),
-			})
-			leg.Parent = bench
+			Size = Vector3.new(7, 1.6, 0.4), CFrame = rot * CFrame.new(0, 2.7, -0.9),
+		}, bench)
+		for _, side in ipairs({ -1, 1 }) do
+			flatPart({
+				Name = "Leg", Color = FFA_COLORS.steel, Material = Enum.Material.Metal,
+				Size = Vector3.new(0.4, 1.5, 1.8), CFrame = rot * CFrame.new(side * 2.9, 0.75, 0),
+			}, bench)
 		end
 	end
 
+	-- 석재 기둥 4 (엄폐 겸 시야 분할)
 	for i = 1, 4 do
-		local angle = (i - 1) / 4 * math.pi * 2 + math.pi / 4
-		local x, z = math.cos(angle) * 30, math.sin(angle) * 30
+		local deg = (i - 1) * 90 + 45
+		local pos = polar(deg, 40, floorY)
 		local pillar = cylinderY({
-			Name = "Pillar" .. i, height = 10, diameter = 3.4,
-			center = Vector3.new(x, floorY + 5, z), Color = FFA_COLORS.stone, Material = Enum.Material.Concrete,
+			Name = "Pillar" .. i, height = 11, diameter = 3.6,
+			center = pos + Vector3.new(0, 5.5, 0), Color = FFA_COLORS.stone, Material = Enum.Material.Concrete,
 		})
 		pillar.Parent = folder
+		local cap = cylinderY({
+			Name = "Cap" .. i, height = 0.5, diameter = 4.4,
+			center = pos + Vector3.new(0, 11.2, 0), Color = FFA_COLORS.steel, Material = Enum.Material.Metal,
+		})
+		cap.Parent = folder
 	end
 
+	-- 바위 6 (외곽)
 	for i = 1, 6 do
-		local angle = (i - 1) / 6 * math.pi * 2 + 1.1
-		local dist = 64 + (i % 2) * 4
-		local x, z = math.cos(angle) * dist, math.sin(angle) * dist
+		local deg = (i - 1) * 60 + 8
+		local dist = 68 + (i % 2) * 5
 		local size = 4 + (i % 3)
-		local rock = part({
+		flatPart({
 			Name = "Rock" .. i, Shape = Enum.PartType.Ball, Color = FFA_COLORS.stoneDark,
-			Material = Enum.Material.Concrete, Size = Vector3.new(size * 1.3, size, size),
-			CFrame = CFrame.new(x, floorY + size * 0.35, z) * CFrame.Angles(0, angle, 0),
-		})
-		rock.Parent = folder
+			Material = Enum.Material.Slate, Size = Vector3.new(size * 1.3, size, size),
+			CFrame = CFrame.new(polar(deg, dist, floorY + size * 0.32)) * CFrame.Angles(0, math.rad(deg), 0),
+		}, folder)
+	end
+
+	-- 콘크리트 배리어 12 (전투 엄폐물)
+	for i = 1, 12 do
+		local deg = (i - 1) * 30 + 15
+		local pos = polar(deg, 33, floorY)
+		local rot = CFrame.new(pos) * CFrame.Angles(0, -math.rad(deg) + math.pi / 2, 0)
+		flatPart({
+			Name = "Barrier" .. i,
+			Color = (i % 2 == 0) and FFA_COLORS.barrier or FFA_COLORS.barrierAlt,
+			Material = Enum.Material.Concrete,
+			Size = Vector3.new(8, 3.4, 1.2),
+			CFrame = rot * CFrame.new(0, 1.7, 0),
+		}, folder)
+		flatPart({
+			Name = "BarrierTop" .. i,
+			Color = FFA_COLORS.line,
+			Material = Enum.Material.SmoothPlastic,
+			Size = Vector3.new(8.2, 0.28, 1.5),
+			CFrame = rot * CFrame.new(0, 3.5, 0),
+		}, folder)
+	end
+
+	-- 크레이트 8 (단상 주변, 일부 2단)
+	for i = 1, 8 do
+		local deg = (i - 1) * 45 + 30
+		local pos = polar(deg, 24, floorY)
+		local rot = CFrame.new(pos) * CFrame.Angles(0, math.rad(deg * 1.7), 0)
+		flatPart({
+			Name = "Crate" .. i,
+			Color = FFA_COLORS.crate,
+			Material = Enum.Material.WoodPlanks,
+			Size = Vector3.new(3.6, 3.6, 3.6),
+			CFrame = rot * CFrame.new(0, 1.8, 0),
+		}, folder)
+		if i % 2 == 0 then
+			flatPart({
+				Name = "CrateTop" .. i,
+				Color = FFA_COLORS.crateAlt,
+				Material = Enum.Material.WoodPlanks,
+				Size = Vector3.new(3.0, 3.0, 3.0),
+				CFrame = rot * CFrame.new(0.6, 5.1, 0.2),
+			}, folder)
+		end
+	end
+
+	-- 광장 플러드라이트 4 (중앙 단상 사방)
+	for i = 1, 4 do
+		local deg = (i - 1) * 90 + 135
+		local pos = polar(deg, 48, floorY)
+		flatPart({
+			Name = "FloodLight" .. i,
+			Color = FFA_COLORS.steel,
+			Material = Enum.Material.Metal,
+			Size = Vector3.new(0.5, 9, 0.5),
+			CFrame = CFrame.new(pos + Vector3.new(0, 4.5, 0)),
+		}, folder)
+		local head = flatPart({
+			Name = "FloodHead" .. i,
+			Color = Color3.fromRGB(255, 244, 214),
+			Material = Enum.Material.Neon,
+			Size = Vector3.new(2.6, 0.7, 1.6),
+			CFrame = CFrame.new(pos + Vector3.new(0, 9.2, 0)) * CFrame.Angles(0, math.rad(deg), 0),
+		}, folder)
+		head.CanCollide = false
+		pcall(function()
+			local light = Instance.new("SpotLight")
+			light.Brightness = 1.6
+			light.Range = 40
+			light.Angle = 80
+			light.Color = Color3.fromRGB(255, 240, 210)
+			light.Face = Enum.NormalId.Bottom
+			light.Parent = head
+		end)
 	end
 end
 
@@ -489,18 +758,86 @@ local function buildFfaPads(root)
 	ArenaBuilder.pads = {}
 	for i = 1, Config.Arena.SpawnPads do
 		local position = ArenaBuilder.ffaPadPosition(i)
-		local pad = part({
+		local pad = flatPart({
 			Name = "Pad" .. i,
 			Material = Enum.Material.Neon,
 			Color = FFA_COLORS.pad,
 			Size = Vector3.new(7, 0.3, 7),
-			Transparency = 0.5,
+			Transparency = 0.35,
 			CanCollide = false,
-			CFrame = CFrame.new(position.X, Config.Arena.FloorY + 0.15, position.Z),
-		})
-		pad.Parent = root
+			CFrame = CFrame.new(position.X, Config.Arena.FloorY + 0.55, position.Z),
+		}, root)
 		table.insert(ArenaBuilder.pads, pad)
+
+		-- 패드 테두리: 노란 판만 떠 보이지 않게 어두운 프레임을 깐다
+		flatPart({
+			Name = "RimPad" .. i,
+			Material = Enum.Material.Metal,
+			Color = FFA_COLORS.steelDark,
+			Size = Vector3.new(8.2, 0.16, 8.2),
+			CanCollide = false,
+			CFrame = CFrame.new(position.X, Config.Arena.FloorY + 0.44, position.Z),
+		}, root)
 	end
+end
+
+----------------------------------------------------------------- 라이팅
+-- 네온 스킬 VFX와 캐릭터 실루엣이 살아나도록 대비·안개·블룸을 잡는다.
+-- 헤드리스 하네스에는 후처리 클래스가 없을 수 있어 생성부는 pcall 로 감싼다.
+function ArenaBuilder.applyLighting()
+	local ok = pcall(function()
+		local lighting = game:GetService("Lighting")
+		for _, name in ipairs({ "SB_Atmosphere", "SB_Bloom", "SB_ColorCorrection", "SB_SunRays" }) do
+			local old = lighting:FindFirstChild(name)
+			if old then
+				old:Destroy()
+			end
+		end
+
+		lighting.ClockTime = 16.2
+		lighting.Brightness = 2.35
+		lighting.Ambient = Color3.fromRGB(74, 82, 100)
+		lighting.OutdoorAmbient = Color3.fromRGB(126, 136, 156)
+		lighting.GlobalShadows = true
+		lighting.ShadowSoftness = 0.32
+		lighting.EnvironmentDiffuseScale = 0.55
+		lighting.EnvironmentSpecularScale = 0.65
+		lighting.FogColor = Color3.fromRGB(158, 172, 194)
+		lighting.FogStart = 130
+		lighting.FogEnd = 760
+
+		local atmosphere = Instance.new("Atmosphere")
+		atmosphere.Name = "SB_Atmosphere"
+		atmosphere.Density = 0.32
+		atmosphere.Offset = 0.15
+		atmosphere.Color = Color3.fromRGB(188, 198, 216)
+		atmosphere.Decay = Color3.fromRGB(104, 112, 128)
+		atmosphere.Glare = 0.18
+		atmosphere.Haze = 1.8
+		atmosphere.Parent = lighting
+
+		local bloom = Instance.new("BloomEffect")
+		bloom.Name = "SB_Bloom"
+		bloom.Intensity = 0.85
+		bloom.Size = 24
+		bloom.Threshold = 1.05
+		bloom.Parent = lighting
+
+		local color = Instance.new("ColorCorrectionEffect")
+		color.Name = "SB_ColorCorrection"
+		color.Brightness = 0.02
+		color.Contrast = 0.14
+		color.Saturation = 0.08
+		color.TintColor = Color3.fromRGB(255, 247, 235)
+		color.Parent = lighting
+
+		local rays = Instance.new("SunRaysEffect")
+		rays.Name = "SB_SunRays"
+		rays.Intensity = 0.08
+		rays.Spread = 0.35
+		rays.Parent = lighting
+	end)
+	return ok
 end
 
 function ArenaBuilder.buildFfa()
@@ -527,18 +864,10 @@ function ArenaBuilder.buildFfa()
 	spawn.Transparency = 1
 	spawn.Size = Vector3.new(7, 0.4, 7)
 	local first = ArenaBuilder.ffaPadPosition(1)
-	spawn.CFrame = CFrame.new(first.X, Config.Arena.FloorY + 0.2, first.Z)
+	spawn.CFrame = CFrame.new(first.X, Config.Arena.FloorY + 0.55, first.Z)
 	spawn.Parent = workspace
 
-	-- 선명한 오후 야외
-	pcall(function()
-		local lighting = game:GetService("Lighting")
-		lighting.ClockTime = 14.5
-		lighting.Brightness = 2.1
-		lighting.Ambient = Color3.fromRGB(95, 102, 118)
-		lighting.OutdoorAmbient = Color3.fromRGB(118, 126, 140)
-		lighting.FogEnd = 1200
-	end)
+	ArenaBuilder.applyLighting()
 	return root
 end
 

@@ -67,6 +67,24 @@ local function placeAtFarthestPad(actor)
 end
 
 ----------------------------------------------------------------- 장식(최소)
+-- 로블록스 기본 이름표·체력바는 우리 태그와 겹쳐 글자가 뭉개진다(실화면 결함 5).
+-- 캐릭터 머리 위에는 우리 SB_Tag 하나만 남긴다.
+local function quietHumanoid(character)
+	if not character then
+		return
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid") or character:FindFirstChild("Humanoid")
+	if not humanoid then
+		return
+	end
+	pcall(function()
+		humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+		humanoid.NameDisplayDistance = 0
+		humanoid.HealthDisplayDistance = 0
+	end)
+end
+
 local function ensureTag(actor)
 	local refs = actor.tagRefs
 	if refs and refs.gui and refs.gui.Parent then
@@ -83,29 +101,47 @@ local function ensureTag(actor)
 	end
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "SB_Tag"
-	gui.Size = UDim2.fromOffset(140, 38)
-	gui.StudsOffset = Vector3.new(0, actor.isBot and 2.4 or 3.4, 0)
+	gui.Size = UDim2.fromOffset(120, 34)
+	gui.StudsOffset = Vector3.new(0, actor.isBot and 2.3 or 3.2, 0)
+	-- 벽 뒤에서는 가려지게(AlwaysOnTop=false) 두고, 멀리서는 자동으로 숨긴다
 	gui.AlwaysOnTop = false
+	pcall(function()
+		gui.MaxDistance = 140
+		gui.LightInfluence = 0
+	end)
 	gui.Parent = adornee
 
 	local nameLabel = Instance.new("TextLabel")
 	nameLabel.Name = "Name"
-	nameLabel.Size = UDim2.new(1, 0, 0, 16)
+	nameLabel.Size = UDim2.new(1, 0, 0, 15)
+	nameLabel.Position = UDim2.fromOffset(0, 0)
 	nameLabel.BackgroundTransparency = 1
 	nameLabel.Font = Enum.Font.GothamBold
-	nameLabel.TextSize = 13
+	nameLabel.TextSize = 12
 	nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	nameLabel.TextStrokeTransparency = 0.4
+	nameLabel.TextStrokeTransparency = 0.25
+	nameLabel.TextStrokeColor3 = Color3.fromRGB(12, 14, 20)
 	nameLabel.Text = actor.name
 	nameLabel.Parent = gui
 
 	local back = Instance.new("Frame")
 	back.Name = "HpBack"
-	back.Position = UDim2.fromOffset(10, 20)
-	back.Size = UDim2.new(1, -20, 0, 8)
-	back.BackgroundColor3 = Color3.fromRGB(28, 30, 40)
+	back.AnchorPoint = Vector2.new(0.5, 0)
+	back.Position = UDim2.new(0.5, 0, 0, 16)
+	back.Size = UDim2.fromOffset(84, 7)
+	back.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
 	back.BorderSizePixel = 0
 	back.Parent = gui
+	pcall(function()
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(1, 0)
+		c.Parent = back
+		local s = Instance.new("UIStroke")
+		s.Thickness = 1
+		s.Color = Color3.fromRGB(10, 12, 18)
+		s.Transparency = 0.35
+		s.Parent = back
+	end)
 
 	local fill = Instance.new("Frame")
 	fill.Name = "HpFill"
@@ -113,19 +149,39 @@ local function ensureTag(actor)
 	fill.BackgroundColor3 = Color3.fromRGB(96, 220, 120)
 	fill.BorderSizePixel = 0
 	fill.Parent = back
+	pcall(function()
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(1, 0)
+		c.Parent = fill
+	end)
+
+	-- 가드 중 표시(파란 테) : 피격 경감 상태를 이름표에서 바로 읽는다
+	local guard = Instance.new("Frame")
+	guard.Name = "Guard"
+	guard.AnchorPoint = Vector2.new(0.5, 0)
+	guard.Position = UDim2.new(0.5, 0, 0, 25)
+	guard.Size = UDim2.fromOffset(84, 3)
+	guard.BackgroundColor3 = Color3.fromRGB(88, 176, 255)
+	guard.BackgroundTransparency = 0.2
+	guard.BorderSizePixel = 0
+	guard.Visible = false
+	guard.Parent = gui
 
 	local badge = Instance.new("TextLabel")
 	badge.Name = "Badge"
-	badge.Position = UDim2.fromOffset(0, 29)
-	badge.Size = UDim2.new(1, 0, 0, 9)
+	badge.AnchorPoint = Vector2.new(0.5, 0)
+	badge.Position = UDim2.new(0.5, 0, 0, 25)
+	badge.Size = UDim2.fromOffset(110, 10)
 	badge.BackgroundTransparency = 1
 	badge.Font = Enum.Font.GothamBold
 	badge.TextSize = 9
 	badge.TextColor3 = Color3.fromRGB(255, 255, 255)
+	badge.TextStrokeTransparency = 0.35
+	badge.TextStrokeColor3 = Color3.fromRGB(12, 14, 20)
 	badge.Text = ""
 	badge.Parent = gui
 
-	refs = { gui = gui, name = nameLabel, fill = fill, badge = badge }
+	refs = { gui = gui, name = nameLabel, fill = fill, badge = badge, guard = guard }
 	actor.tagRefs = refs
 	return refs
 end
@@ -221,8 +277,12 @@ local function syncVisuals(actor)
 		tag.fill.Size = UDim2.fromScale(ratio, 1)
 		tag.fill.BackgroundColor3 = ratio > 0.5 and Color3.fromRGB(96, 220, 120)
 			or (ratio > 0.25 and Color3.fromRGB(255, 200, 84) or Color3.fromRGB(236, 78, 92))
+		local guarding = (actor.guardUntil or 0) > Roster.now()
+		if tag.guard then
+			tag.guard.Visible = guarding
+		end
 		local rarityInfo = KitTable.Rarities[rarityId or (kit and kit.rarity)]
-		tag.badge.Text = (kit and rarityInfo) and string.format("%s · %s", rarityInfo.label, kit.short) or ""
+		tag.badge.Text = (kit and rarityInfo) and string.format("%s", kit.short) or ""
 		tag.badge.TextColor3 = color
 	end
 
@@ -316,6 +376,7 @@ local function respawn(actor)
 		BotService.setActorVisible(actor, true)
 	else
 		local hrp, character = hrpOf(actor)
+		quietHumanoid(character)
 		local humanoid = character and character:FindFirstChild("Humanoid")
 		pcall(function()
 			if hrp then
@@ -396,6 +457,7 @@ function FfaService.onCharacterAdded(player)
 		actor.diedConn = nil
 	end
 	local character = player.Character
+	quietHumanoid(character)
 	local humanoid = character and character:FindFirstChild("Humanoid")
 	if humanoid and humanoid.Died then
 		local ok, conn = pcall(function()

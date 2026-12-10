@@ -82,11 +82,19 @@ function Input.new(refs, actionRemote, getMoveDirection)
 		end)
 	end
 
-	bindHold(refs.attackButton, attack, nil)
-	bindHold(refs.skillButton, skill, nil)
-	bindHold(refs.ultButton, ult, nil)
-	bindHold(refs.guardButton, guardOn, guardOff)
-	bindHold(refs.dashButton, dash, nil)
+	-- HUD 는 버튼을 {button=..., label=..., veil=...} 묶음으로 넘긴다(구 버전 호환도 유지)
+	local function rawButton(ref)
+		if ref and ref.button then
+			return ref.button
+		end
+		return ref
+	end
+
+	bindHold(rawButton(refs.attackButton), attack, nil)
+	bindHold(rawButton(refs.skillButton), skill, nil)
+	bindHold(rawButton(refs.ultButton), ult, nil)
+	bindHold(rawButton(refs.guardButton), guardOn, guardOff)
+	bindHold(rawButton(refs.dashButton), dash, nil)
 	for index = 1, 3 do
 		bindHold(refs["slotBtn" .. index], function()
 			slot(index)

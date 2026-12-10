@@ -242,6 +242,71 @@ check("A7 전장: 스폰 패드 8 · 나무8/벤치6/기둥4/바위6 · 담장 �
 		and ArenaBuilder.inCliffGap(0, 80) and not ArenaBuilder.inCliffGap(80, 0),
 	string.format("pads=%d trees=%d benches=%d pillars=%d rocks=%d walls=%d", padCount, trees, benches, pillars, rocks, walls))
 
+-- A7c~A7e: V3 전장(도시형 아레나) 구조 · 스폰 여유 · 라이팅
+do
+local c = { stageStep = 0, barrier = 0, crate = 0, lane = 0, ring = 0, rimPad = 0, topWall = 0, flood = 0, stage = 0 }
+local colliders = {}
+local exempt = { Floor = true, Plaza = true, CenterStage = true, SpawnLocation = true }
+for _, inst in ipairs(arena:GetDescendants()) do
+	local n = inst.Name
+	if inst:IsA("BasePart") then
+		if string.match(n, "^StageStep%d+_%d+$") then
+			c.stageStep = c.stageStep + 1
+		elseif string.match(n, "^Barrier%d+$") then
+			c.barrier = c.barrier + 1
+		elseif string.match(n, "^Crate%d+$") then
+			c.crate = c.crate + 1
+		elseif string.match(n, "^Lane%d+$") then
+			c.lane = c.lane + 1
+		elseif string.match(n, "^RingMark%d+_%d+$") then
+			c.ring = c.ring + 1
+		elseif string.match(n, "^RimPad%d+$") then
+			c.rimPad = c.rimPad + 1
+		elseif string.match(n, "^TopWall%d+$") then
+			c.topWall = c.topWall + 1
+		elseif string.match(n, "^FloodHead%d+$") then
+			c.flood = c.flood + 1
+		elseif n == "CenterStage" then
+			c.stage = c.stage + 1
+		end
+		local isPad = string.match(n, "^Pad%d+$") ~= nil
+		local isMark = string.match(n, "^RingMark") ~= nil or string.match(n, "^Lane") ~= nil
+		if inst.CanCollide ~= false and not exempt[n] and not isPad and not isMark
+			and string.sub(n, 1, 4) ~= "Wall" and string.sub(n, 1, 4) ~= "GapM" then
+			table.insert(colliders, inst)
+		end
+	end
+end
+check("A7c 전장 구조물: 중앙 단상+계단8 · 배리어12 · 크레이트8 · 레인8 · 링마킹84 · 패드테두리8",
+	c.stage == 1 and c.stageStep == 8 and c.barrier == 12 and c.crate == 8 and c.lane == 8
+		and c.ring == 84 and c.rimPad == 8 and c.topWall == walls and c.flood == 4,
+	string.format("stage=%d step=%d barrier=%d crate=%d lane=%d ring=%d rim=%d top=%d flood=%d",
+		c.stage, c.stageStep, c.barrier, c.crate, c.lane, c.ring, c.rimPad, c.topWall, c.flood))
+
+local blocked = nil
+for i = 1, Config.Arena.SpawnPads do
+	local pad = ArenaBuilder.ffaPadPosition(i)
+	for _, prop in ipairs(colliders) do
+		local pos = prop.CFrame.Position
+		local d = Vector3.new(pos.X - pad.X, 0, pos.Z - pad.Z).Magnitude
+		if d < 8 then
+			blocked = string.format("pad%d x %s d=%.1f", i, prop.Name, d)
+		end
+	end
+end
+check("A7d 스폰 패드 8곳 반경 8스터드 안에 충돌 프롭 없음(스폰 갇힘 방지)", blocked == nil, blocked)
+
+local lighting = game:GetService("Lighting")
+local atmosphere = lighting:FindFirstChild("SB_Atmosphere")
+local bloom = lighting:FindFirstChild("SB_Bloom")
+local cc = lighting:FindFirstChild("SB_ColorCorrection")
+check("A7e 라이팅 프리셋: Atmosphere·Bloom·ColorCorrection + 안개/그림자",
+	atmosphere ~= nil and bloom ~= nil and cc ~= nil
+		and lighting.ClockTime == 16.2 and lighting.GlobalShadows == true and lighting.FogEnd == 760,
+	string.format("atmo=%s bloom=%s cc=%s clock=%s", tostring(atmosphere ~= nil), tostring(bloom ~= nil),
+		tostring(cc ~= nil), tostring(lighting.ClockTime)))
+end
+
 -- 이후 전투 검증은 봇 없이(결정적으로) 진행한다
 Config.FFA.MinActors = 0
 BotService.sync(2)
