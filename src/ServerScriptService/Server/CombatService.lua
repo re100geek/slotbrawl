@@ -14,6 +14,7 @@ local Roster = require(script.Parent:WaitForChild("Roster"))
 local SlotService = require(script.Parent:WaitForChild("SlotService"))
 local Net = require(script.Parent:WaitForChild("Net"))
 local Telemetry = require(script.Parent:WaitForChild("Telemetry"))
+local ArenaBuilder = require(script.Parent:WaitForChild("ArenaBuilder"))
 
 local CombatService = {}
 
@@ -187,6 +188,18 @@ local function kitIdOf(actor)
 	return SlotService.activeKitId(actor)
 end
 
+-- 벽 콤보 연출 플래그: 외곽 담장(안쪽면 = 반지름 - 1.5) 가까이에서 맞았는가. 절벽 개구부(담장 없음)는 제외.
+-- 연출 전용이다: 대미지·넉백·스턴은 이 값과 무관하다.
+local WALL_HALF_THICKNESS = 1.5
+local function wallPinned(position)
+	local radius = math.sqrt(position.X * position.X + position.Z * position.Z)
+	local edge = Config.Arena.FfaRadius - WALL_HALF_THICKNESS
+	if radius < edge - Config.Combat.WallPinRange or radius > edge + WALL_HALF_THICKNESS then
+		return false
+	end
+	return not ArenaBuilder.inCliffGap(position.X, position.Z, 3)
+end
+
 function CombatService.ko(victim, killer, reason)
 	if not victim or not victim.alive then
 		return false
@@ -201,6 +214,8 @@ function CombatService.ko(victim, killer, reason)
 	victim.guardUntil = 0
 	victim.combo = 0
 	victim.pendingUlt = nil
+	victim.awakenUntil = 0
+	victim.downUntil = 0
 	victim.cutsceneUntil = 0
 	victim.castUntil = 0
 	if wasInCutscene then
@@ -263,7 +278,13 @@ function CombatService.damage(attacker, victim, amount, opts)
 	if not opts.ignoreGuard and Roster.isGuarding(victim) and attacker and facingAttacker(victim, attacker) then
 		if opts.guardBreak then
 			victim.guardUntil = 0
-			Net.fireAll("Fx", { kind = "guard_break", victim = victim.id, position = vec(victimPos) })
+			Net.fireAll("Fx", {
+				kind = "guard_break",
+				attacker = attacker and attacker.id or nil,
+				victim = victim.id,
+				position = vec(victimPos),
+				direction = vec(direction),
+			})
 		else
 			if (now - victim.guardStart) <= cfg.PerfectGuardWindow then
 				attacker.stunUntil = math.max(attacker.stunUntil, now + cfg.PerfectGuardStun)
@@ -311,6 +332,14 @@ function CombatService.damage(attacker, victim, amount, opts)
 		local stun = opts.stun or ((tier == "light") and cfg.HitStun or cfg.FinisherStun)
 		victim.stunUntil = math.max(victim.stunUntil, now + stun)
 		victim.guardUntil = 0
+		-- 다운: 4타 피니시/궁 적중이면 기상 대시 창(WakeDash.From~To)이 열린다
+		local down = (opts.down or tier == "ult") and true or false
+		if down then
+			victim.downAt = now
+			victim.downUntil = now + stun
+		end
+		-- 피니셔 그랩: 4타가 대상 HP 를 25% 이하(KO 포함)로 만들었을 때(연출 플래그, 판정 불변)
+		local grab = opts.hitIndex == cfg.ComboHits and victim.hp <= victim.maxHp * cfg.FinisherGrabHpRatio
 		local knock = opts.knock or cfg.LightKnockback
 		local launch = opts.launch or ((tier == "light") and cfg.Launch.light or cfg.Launch.heavy)
 		setVelocity(victim, direction * knock + Vector3.new(0, launch, 0))
@@ -324,6 +353,11 @@ function CombatService.damage(attacker, victim, amount, opts)
 			finisher = opts.finisher or false,
 			position = vec(victimPos),
 			direction = vec(direction),
+			v = 2,
+			hitIndex = opts.hitIndex,
+			down = down,
+			grab = grab,
+			wallPin = wallPinned(victimPos),
 		})
 	end
 
@@ -382,6 +416,8 @@ function CombatService.attack(actor)
 			kind = "m1",
 			tier = isFinisher and "heavy" or "light",
 			finisher = isFinisher,
+			hitIndex = index,
+			down = isFinisher,
 			knock = isFinisher and kit.m1.knock or cfg.LightKnockback,
 			launch = isFinisher and cfg.Launch.finisher or cfg.Launch.light,
 		})
@@ -649,6 +685,16 @@ function CombatService.ult(actor)
 		local hitCount = 0
 		-- 시전자가 컷씬 중 나갔거나 죽었으면 판정하지 않는다
 		if actor.alive and Roster.actors[actor.id] == actor then
+			-- 각성(버서크) 모드 진입: 스킬바 4칸 교체는 클라 표시 전용(스냅샷 awaken 으로 전달)
+			actor.awakenUntil = now + ult.impactTime + Config.Awaken.Duration
+			actor.awakenKitId = kit.id
+			Net.fireAll("Fx", {
+				kind = "awaken",
+				id = actor.id,
+				kitId = kit.id,
+				position = vec(Roster.position(actor)),
+				duration = Config.Awaken.Duration,
+			})
 			if ult.type == "grab" then
 				if victim and victim.alive then
 					local direction = flatUnit(Roster.position(victim) - Roster.position(actor), look)
@@ -724,17 +770,40 @@ function CombatService.guard(actor, pressed)
 	return true
 end
 
+-- 기상 대시 창: 다운(4타 피니시·궁 적중) 시작 후 From~To 초 안에만 열린다. 컷씬/시전 중에는 열리지 않는다.
+local function wakeWindowOpen(actor, now)
+	local wake = Config.Combat.WakeDash
+	if now >= actor.downUntil or now < actor.cutsceneUntil or now < actor.castUntil then
+		return false
+	end
+	local since = now - actor.downAt
+	return since >= wake.From and since <= wake.To
+end
+
 function CombatService.dash(actor, direction)
 	local ok, reason = CombatService.canAct(actor)
-	if not ok then
-		return false, reason
-	end
 	local now = Roster.now()
+	local wake = false
+	if not ok then
+		if reason == "stun" and wakeWindowOpen(actor, now) then
+			wake = true
+		else
+			return false, reason
+		end
+	end
 	if now < actor.dashReadyAt then
 		return false, "cooldown"
 	end
 	actor.dashReadyAt = now + Config.Combat.DashCooldown
-	actor.invulnUntil = math.max(actor.invulnUntil, now + Config.Combat.DashInvuln)
+	if wake then
+		-- 서버 권위: 남은 다운만 Recover 초로 줄인다(무적 없음, 창 밖 입력은 위에서 거부)
+		local recover = Config.Combat.WakeDash.Recover
+		actor.stunUntil = math.min(actor.stunUntil, now + recover)
+		actor.downUntil = 0
+		actor.wakeDashes = (actor.wakeDashes or 0) + 1
+	else
+		actor.invulnUntil = math.max(actor.invulnUntil, now + Config.Combat.DashInvuln)
+	end
 	dropGuard(actor, now)
 
 	local dir = direction
@@ -749,8 +818,16 @@ function CombatService.dash(actor, direction)
 			dir = dir.Unit
 		end
 	end
-	setVelocity(actor, dir * Config.Combat.DashPower + Vector3.new(0, Config.Combat.DashVertical, 0))
-	Net.fireAll("Fx", { kind = "dash", id = actor.id, position = vec(Roster.position(actor)), direction = vec(dir) })
+	local power = wake and Config.Combat.DashPower * Config.Combat.WakeDash.Power or Config.Combat.DashPower
+	setVelocity(actor, dir * power + Vector3.new(0, Config.Combat.DashVertical, 0))
+	Net.fireAll("Fx", {
+		kind = "dash",
+		id = actor.id,
+		position = vec(Roster.position(actor)),
+		direction = vec(dir),
+		wake = wake,
+		ghost = true,
+	})
 	return true
 end
 
@@ -826,6 +903,8 @@ function CombatService.reset()
 		actor.cutsceneUntil = 0
 		actor.castUntil = 0
 		actor.pendingUlt = nil
+		actor.awakenUntil = 0
+		actor.downUntil = 0
 	end
 end
 

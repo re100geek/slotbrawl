@@ -1302,6 +1302,153 @@ end
 advance(0.3)
 end)()
 
+------------------------------------------------------------------ I. Step 1.5 연출 페이로드 · 기상 대시 · 각성
+-- 메인 청크의 지역 변수 200개 한도를 피하려고 함수로 감싼다
+;(function()
+	local function hitsOf(fn)
+		local out = {}
+		for _, entry in ipairs(G.FIRE_LOG or {}) do
+			local p = entry.args[1]
+			if entry.remote == "Fx" and p and p.kind == "hit" and fn(p) then
+				table.insert(out, p)
+			end
+		end
+		return out
+	end
+	local function comboHits(victimHp)
+		fightReset(actor1, actor2)
+		setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+		actor2.hp = victimHp or actor2.maxHp
+		G.FIRE_LOG = {}
+		for _ = 1, 4 do
+			CombatService.attack(actor1)
+			advance(0.35)
+		end
+		return hitsOf(function(p) return p.victim == actor2.id end)
+	end
+
+	-- I1: hit 페이로드 v=2 · hitIndex 1..4 · down 은 4타만 · HP 가 높으면 grab 없음
+	place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+	place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+	local hits = comboHits()
+	local seqOk = #hits == 4
+	for i, p in ipairs(hits) do
+		seqOk = seqOk and p.v == 2 and p.hitIndex == i and (p.down == (i == 4)) and p.grab == false and p.wallPin == false
+	end
+	check("I1 M1 4연타 hit 페이로드: v=2 · hitIndex 1~4 · down 은 4타만 · 만피 grab=false · 광장 중앙 wallPin=false", seqOk,
+		#hits .. " hits")
+	advance(1.0)
+
+	-- I2: 4타가 대상 HP 를 25% 이하로 만들면 grab(피니셔) · KO 여도 grab · 1~3타는 hitIndex≠4 라 grab 없음
+	place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+	local healthy = comboHits(60) -- 60-26 = 34%
+	check("I2 HP 60 → 4타 뒤 34%: grab=false", #healthy == 4 and healthy[4].grab == false)
+	advance(1.0)
+	place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+	local weak = comboHits(46) -- 46-26 = 20%
+	check("I2b HP 46 → 4타 뒤 20%: 4타만 grab=true(1~3타는 false)",
+		#weak == 4 and weak[4].hitIndex == 4 and weak[4].grab == true and not weak[1].grab and not weak[2].grab and not weak[3].grab)
+	advance(1.0)
+	place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+	local dying = comboHits(20) -- 3타째 이후 HP 4, 4타(10)로 KO
+	local koHit = dying[#dying]
+	check("I2c 4타로 KO 되는 타격도 grab=true(킬 확정 연출)", koHit ~= nil and koHit.hitIndex == 4 and koHit.grab == true and not actor2.alive)
+	advance(Config.FFA.RespawnTime + 0.5)
+
+	-- I3: 벽 핀: 담장 안쪽 6스터드 이내만 true · 절벽 개구부(담장 없음)는 false · 대미지 불변
+	local R = Config.Arena.FfaRadius
+	local function wallProbe(x, z)
+		fightReset(actor1, actor2)
+		setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+		place(P1, Vector3.new(x, 3, z - 6), Vector3.new(x, 3, z))
+		place(P2, Vector3.new(x, 3, z), Vector3.new(x, 3, z - 6))
+		G.FIRE_LOG = {}
+		local before = actor2.hp
+		CombatService.attack(actor1)
+		local p = hitsOf(function(h) return h.victim == actor2.id end)[1]
+		local lost = before - actor2.hp
+		advance(1.2)
+		return p, lost
+	end
+	local pinned, lostPinned = wallProbe(-(R - 4), 0)
+	local openSide, lostOpen = wallProbe(0, 20)
+	local gap, lostGap = wallProbe(0, R - 4) -- 각도 90° = CliffGaps[1] 중심
+	check("I3 wallPin: 담장 4스터드 앞 true · 광장 안쪽 false · 절벽 개구부 false · 3곳 대미지 동일(연출 전용)",
+		pinned and pinned.wallPin == true and openSide and openSide.wallPin == false and gap and gap.wallPin == false
+			and lostPinned == lostOpen and lostOpen == lostGap and lostPinned == 5,
+		string.format("%s/%s/%s lost=%s/%s/%s", tostring(pinned and pinned.wallPin), tostring(openSide and openSide.wallPin),
+			tostring(gap and gap.wallPin), tostring(lostPinned), tostring(lostOpen), tostring(lostGap)))
+
+	-- I4: 기상 대시 창 0.15~0.35초
+	local function downVictim()
+		fightReset(actor1, actor2)
+		setSlots(actor2, "elastic_brawler", "nitro_striker", "thunder_flash")
+		place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+		place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+		G.FIRE_LOG = {}
+		CombatService.damage(actor1, actor2, 5, { kind = "m1", tier = "heavy", finisher = true, hitIndex = 4, down = true, knock = 10 })
+		return Roster.now()
+	end
+	downVictim()
+	advance(0.05)
+	local tooEarly, earlyReason = CombatService.dash(actor2, { 0, 0, 1 })
+	downVictim()
+	advance(0.20)
+	local stunBefore = actor2.stunUntil - Roster.now()
+	local woke, wokeReason = CombatService.dash(actor2, { 0, 0, -1 })
+	local stunAfter = actor2.stunUntil - Roster.now()
+	local wakeFx = lastFire("Fx", function(p) return p.kind == "dash" and p.wake == true and p.id == actor2.id end)
+	local invulnWake = actor2.invulnUntil - Roster.now()
+	downVictim()
+	advance(0.45)
+	local tooLate, lateReason = CombatService.dash(actor2, { 0, 0, 1 })
+	check("I4 기상 대시 창: 0.05초 거부(stun) · 0.20초 허용(다운 0.55→0.2초로 단축 · wake Fx · 무적 없음) · 0.45초 거부",
+		tooEarly == false and earlyReason == "stun" and woke == true and wokeReason == nil
+			and stunBefore > 0.3 and stunAfter <= Config.Combat.WakeDash.Recover + 0.01 and wakeFx ~= nil
+			and invulnWake <= 0.01 and tooLate == false and lateReason == "stun",
+		string.format("early=%s/%s woke=%s stun %.2f->%.2f invuln=%.2f late=%s/%s", tostring(tooEarly), tostring(earlyReason),
+			tostring(woke), stunBefore, stunAfter, invulnWake, tostring(tooLate), tostring(lateReason)))
+
+	-- I4b: 일반 스턴(1~3타)은 기상 대시 대상이 아니다 · 쿨다운 중이면 창 안에서도 거부
+	fightReset(actor1, actor2)
+	place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+	CombatService.damage(actor1, actor2, 5, { kind = "m1", tier = "light", hitIndex = 1 })
+	advance(0.2)
+	local lightDash, lightReason = CombatService.dash(actor2, { 0, 0, 1 })
+	downVictim()
+	actor2.dashReadyAt = Roster.now() + 2
+	advance(0.2)
+	local cdDash, cdReason = CombatService.dash(actor2, { 0, 0, 1 })
+	check("I4b 1~3타 경직은 기상 대시 불가(stun) · 대시 쿨다운 중이면 창 안에서도 cooldown",
+		lightDash == false and lightReason == "stun" and cdDash == false and cdReason == "cooldown",
+		tostring(lightReason) .. "/" .. tostring(cdReason))
+	advance(1.0)
+
+	-- I5: 궁 임팩트 뒤 각성: Fx awaken · 스냅샷 awaken 초 · KO 시 해제
+	fightReset(actor1, actor2)
+	setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+	place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+	place(P2, Vector3.new(0, 3, 8), Vector3.new(0, 3, 0))
+	actor1.ultGauge = 100
+	G.FIRE_LOG = {}
+	CombatService.ult(actor1)
+	advance(1.0)
+	local beforeAwake = Roster.ffaSnapshot(P1).me.awaken
+	advance(1.0)
+	local snapAwake = Roster.ffaSnapshot(P1).me
+	local awakenFx = lastFire("Fx", function(p) return p.kind == "awaken" and p.id == actor1.id end)
+	check("I5 궁 임팩트 뒤 각성: 임팩트 전 0 · 후 Config.Awaken.Duration 근처 · awaken Fx · 스냅샷 awakenKitId",
+		beforeAwake == 0 and snapAwake.awaken > Config.Awaken.Duration - 1.5 and snapAwake.awaken <= Config.Awaken.Duration
+			and awakenFx ~= nil and awakenFx.kitId == "elastic_brawler" and snapAwake.awakenKitId == "elastic_brawler",
+		string.format("before=%.2f after=%.2f", beforeAwake, snapAwake.awaken))
+	advance(Config.Awaken.Duration + 0.5)
+	local expired = Roster.ffaSnapshot(P1).me.awaken
+	actor1.awakenUntil = Roster.now() + 5
+	CombatService.ko(actor1, actor2, "test")
+	check("I5b 각성은 시간이 지나면 0 · KO 되면 즉시 해제", expired == 0 and actor1.awakenUntil == 0)
+	advance(Config.FFA.RespawnTime + 0.5)
+end)()
+
 print("------------------------------------------------------------")
 print(string.format("SLOTBRAWL V2 Step 1 sim: %d passed, %d failed", passed, failed))
 if failed > 0 then

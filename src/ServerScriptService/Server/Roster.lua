@@ -98,6 +98,10 @@ local function ffaFields()
 		pendingRoll = nil,
 		skipNextRoll = false,
 		pendingUlt = nil,
+		awakenUntil = 0,
+		awakenKitId = nil,
+		downAt = 0,
+		downUntil = 0,
 		mode = Config.DefaultMode,
 		ultUsedThisMatch = 0,
 	}
@@ -507,6 +511,8 @@ function Roster.ffaSnapshot(viewer, ranking)
 			skillCd = cds,
 			synergy = me.synergy,
 			inCutscene = now < me.cutsceneUntil,
+			awaken = math.max(0, (me.awakenUntil or 0) - now),
+			awakenKitId = me.awakenKitId,
 			respawnIn = me.alive and 0 or math.max(0, me.respawnAt - now),
 			rank = myRank,
 		}

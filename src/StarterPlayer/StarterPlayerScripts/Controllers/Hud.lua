@@ -1320,6 +1320,64 @@ local function formatRoll(seconds)
 	return string.format("ROLL %d:%02d", math.floor(s / 60), s % 60)
 end
 
+-- 각성(버서크) 모드: 궁 직후 Config.Awaken.Duration 초 동안 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이
+-- 키트의 각성 이름(ult.mode.skills)과 오라 색 테두리로 바뀌고, ULT 칸·궁 바는 남은 시간 게이지로 바뀐다.
+-- 표시 전용이다: 버튼이 보내는 행동(공격/스킬/가드/대시)과 서버 수치는 그대로다.
+Hud.AWAKEN_CELLS = {
+	{ key = "attackButton", default = "ATK" },
+	{ key = "skillButton", default = "SKILL" },
+	{ key = "guardButton", default = "BLOCK" },
+	{ key = "dashButton", default = "DASH" },
+}
+Hud.AWAKEN_FALLBACK = { "ATTACK", "SKILL", "GUARD", "DASH" }
+
+function Hud.applyAwaken(refs, me)
+	local remain = me and me.awaken or 0
+	local on = remain > 0.05
+	local kit = on and me.awakenKitId and KitTable.get(me.awakenKitId) or nil
+	local mode = kit and kit.ult and kit.ult.mode or nil
+	local names = mode and mode.skills or Hud.AWAKEN_FALLBACK
+	local aura = mode and mode.aura or COLORS.gold
+	local gaugeName = mode and mode.gauge or "AWAKEN"
+	if on == (refs.awakenOn == true) and not on then
+		return
+	end
+	refs.awakenOn = on
+	for index, cell in ipairs(Hud.AWAKEN_CELLS) do
+		local btn = refs[cell.key]
+		if btn then
+			if on then
+				btn.label.Text = names[index] or cell.default
+				btn.label.TextScaled = true
+				btn.ring.Color = aura
+				btn.awakened = true
+			elseif btn.awakened then
+				btn.label.Text = cell.default
+				btn.label.TextScaled = false
+				btn.ring.Color = COLORS.ink
+				btn.awakened = false
+			end
+		end
+	end
+	local ultBtn = refs.ultButton
+	if on then
+		local duration = math.max(1, Config.Awaken.Duration)
+		local ratio = math.clamp(remain / duration, 0, 1)
+		local text = string.format("%s %ds", gaugeName, math.ceil(remain))
+		refs.ultText.Text = text
+		refs.ultFill.Size = UDim2.fromScale(ratio, 1)
+		refs.ultFill.BackgroundColor3 = aura
+		if ultBtn then
+			ultBtn.label.Text = string.format("%ds", math.ceil(remain))
+			ultBtn.face.BackgroundColor3 = aura
+			ultBtn.baseColor = aura
+			ultBtn.label.TextColor3 = COLORS.ink
+			ultBtn.ring.Color = aura
+			ultBtn.charge.Size = UDim2.fromScale(1, ratio)
+		end
+	end
+end
+
 function Hud.update(refs, state)
 	if not refs or not state then
 		return
@@ -1432,6 +1490,9 @@ function Hud.update(refs, state)
 		skillBtn.face.BackgroundColor3 = COLORS.turquoise
 	end
 	skillBtn.baseColor = skillBtn.face.BackgroundColor3
+
+	-- 각성 모드: 위에서 쓴 SKILL/ULT 문구를 각성 표시로 덮어쓰고, 끝나면 기본 문구로 되돌린다
+	Hud.applyAwaken(refs, me)
 
 	-- 콤보: 1.2초 안에 이어지면 증가
 	if refs.comboCount and refs.comboCount > 0 and clock() > (refs.comboUntil or 0) then

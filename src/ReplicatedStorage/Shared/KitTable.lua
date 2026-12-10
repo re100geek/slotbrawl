@@ -24,6 +24,7 @@ KitTable.Rarities = {
 	mythic = { id = "mythic", label = "MYTHIC", color = Color3.fromRGB(255, 204, 68), rank = 5 },
 }
 
+-- ult.mode (선택): 각성 모드 표시. 없는 키트는 Hud 가 기본 이름(ATTACK/SKILL/GUARD/DASH)으로 채운다.
 -- 스펙 표에 없는 구현 기본값(knock)은 이 표 안에서만 정한다: 스킬 knock / 궁극기 knock.
 KitTable.Kits = {
 	elastic_brawler = {
@@ -43,6 +44,8 @@ KitTable.Kits = {
 			name = "COLOSSAL BARRAGE", type = "grab",
 			range = 12, damage = 46, duration = 2.2, impactTime = 1.85, knock = 70,
 			beats = { 0.6, 1.7 },
+			-- 각성(버서크) 모드: 궁 직후 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이 이 이름·오라 색으로 바뀐다(표시 전용, 칸당 7자 이내)
+			mode = { gauge = "GEAR UP", aura = Color3.fromRGB(255, 96, 96), skills = { "GATLING", "SNAPBOLT", "BOUNCE", "RECOIL" } },
 		},
 	},
 	nitro_striker = {
@@ -62,6 +65,8 @@ KitTable.Kits = {
 			name = "VORTEX DETONATOR", type = "grab",
 			range = 12, damage = 50, duration = 2.3, impactTime = 1.95, knock = 74,
 			beats = { 0.7, 1.7 },
+			-- 각성(버서크) 모드: 궁 직후 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이 이 이름·오라 색으로 바뀐다(표시 전용, 칸당 7자 이내)
+			mode = { gauge = "OVERDRIVE", aura = Color3.fromRGB(255, 160, 64), skills = { "BLITZ", "BURNER", "SHIELD", "JETSTEP" } },
 		},
 	},
 	thunder_flash = {
@@ -82,6 +87,8 @@ KitTable.Kits = {
 			name = "SEVENFOLD FLASH", type = "grab",
 			range = 14, damage = 54, duration = 2.4, impactTime = 2.05, knock = 76,
 			beats = { 0.7, 1.9 },
+			-- 각성(버서크) 모드: 궁 직후 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이 이 이름·오라 색으로 바뀐다(표시 전용, 칸당 7자 이내)
+			mode = { gauge = "STORM MODE", aura = Color3.fromRGB(255, 236, 96), skills = { "SLASH+", "ARCBOLT", "PARRY", "FLASH" } },
 		},
 		prop = { name = "VoltBlade", size = { 0.35, 0.35, 4.6 }, color = Color3.fromRGB(240, 248, 255) },
 	},
@@ -103,6 +110,8 @@ KitTable.Kits = {
 			name = "OVERREV SHREDDER", type = "grab",
 			range = 13, damage = 58, duration = 2.5, impactTime = 2.10, knock = 78,
 			beats = { 0.75, 1.95 },
+			-- 각성(버서크) 모드: 궁 직후 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이 이 이름·오라 색으로 바뀐다(표시 전용, 칸당 7자 이내)
+			mode = { gauge = "OVERREV", aura = Color3.fromRGB(255, 120, 70), skills = { "SHRED", "CHAIN", "GRIND", "REVSTEP" } },
 		},
 		prop = { name = "RipSaw", size = { 2.6, 2.6, 0.3 }, color = Color3.fromRGB(164, 170, 182), round = true },
 	},
@@ -123,6 +132,8 @@ KitTable.Kits = {
 			name = "VIOLET SINGULARITY", type = "beam",
 			range = 38, width = 12, damage = 62, duration = 2.8, impactTime = 2.30, knock = 80,
 			beats = { 0.85, 1.95 },
+			-- 각성(버서크) 모드: 궁 직후 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이 이 이름·오라 색으로 바뀐다(표시 전용, 칸당 7자 이내)
+			mode = { gauge = "SINGULAR", aura = Color3.fromRGB(190, 110, 255), skills = { "VOIDJAB", "RIFT", "WARD", "BLINK" } },
 		},
 	},
 }

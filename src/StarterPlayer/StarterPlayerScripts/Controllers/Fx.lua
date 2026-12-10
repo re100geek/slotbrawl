@@ -7,6 +7,13 @@
 	  먼지·스키드   : 대시/강타 발밑에 반투명 구 3~6개가 퍼지며 사라짐 (0.45초)
 	  크레이터·파편: 강타/궁 지면에 기울어진 쐐기 8~12개가 솟고 작은 블록이 튐 (3.5초, 동시 40파트 상한)
 	  스파크       : 키트 대표색 네온 쐐기 4~6개 (0.22초)
+
+	Step 1.5 (TSB 전투 연출):
+	  임팩트 프레임 : 4타 피니시 · 가드 브레이크 · 궁 임팩트에서 내가 관여한 타격만 2프레임(0.066초) 흑백 대비 → 반전 섬광
+	  카메라 펀치   : 타격 방향으로 카메라가 밀렸다 복귀(쉐이크와 별개, 히트스톱 중엔 그대로 유지)
+	  가드/기동     : 가드 적중 파란 충격파 · 가드 브레이크 8조각 큐브 파편 · 대시/기상 대시 잔상
+	  다운슬램/벽콤 : 4타 다운 지면 균열 + 각진 파편 · wallPin 이면 담장 균열 · 피니셔 그랩(연기·파편·섬광·푸시인)
+	모든 새 파트는 spawn() 풀을 지나므로 FlashCap/DustCap/SparkCap/MaxDebrisParts 상한과 FarVfxCut 규칙을 그대로 따른다.
 	Fx.step(dt) 는 RenderStepped/BindToRenderStep 에서 매 프레임 호출한다.
 ]]
 
@@ -14,6 +21,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
+local Lighting = game:GetService("Lighting")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local KitTable = require(Shared:WaitForChild("KitTable"))
@@ -100,7 +108,11 @@ function Fx.new(refs)
 	local hitstopUntil = 0
 	local frozenTracks = nil
 	local clock = 0
-	self.stats = { shakes = 0, hitstops = 0, debrisPeak = 0 }
+	-- 컷씬 슬로모션: 월드 VFX 의 시간 배율(1 = 정상). 컷씬이 임팩트 직전에만 낮추고 반드시 1 로 되돌린다.
+	local timeScale = 1
+	local punchVec = Vector3.new(0, 0, 0)
+	local finishCam = nil
+	self.stats = { shakes = 0, hitstops = 0, debrisPeak = 0, impactFrames = 0, slams = 0, shatters = 0, finishers = 0, punches = 0, wallPins = 0 }
 
 	function self.shake(amount, fov)
 		if amount > shakeAmp then
@@ -602,10 +614,391 @@ function Fx.new(refs)
 		end)
 	end
 
+	----------------------------------------------------------------- Step 1.5 연출 묶음
+	function self.setTimeScale(scale)
+		timeScale = math.clamp(scale or 1, 0.05, 1)
+	end
+
+	function self.timeScale()
+		return timeScale
+	end
+
+	-- 컷씬 슬로모션 때 내 캐릭터 애니메이션도 같이 늦춘다(히트스톱이 트랙을 쥐고 있으면 건드리지 않는다)
+	function self.setAnimSpeed(speed)
+		if frozenTracks then
+			return
+		end
+		setTracksSpeed(speed)
+	end
+
+	-- 방향성 카메라 펀치: 더 센 펀치가 이기고(합산 금지), 히트스톱 중에는 그대로 붙잡혀 "찍히는" 느낌을 만든다
+	function self.punch(vec)
+		if vec.Magnitude > punchVec.Magnitude then
+			punchVec = vec
+			self.stats.punches = self.stats.punches + 1
+		end
+	end
+
+	-- 피니셔 그랩 카메라: 추적 카메라를 유지한 채 푸시인 + 살짝 기울기(컷씬 카메라 권한은 쓰지 않는다)
+	function self.finishCam()
+		finishCam = { age = 0, side = math.random() < 0.5 and 1 or -1 }
+	end
+
+	-- 임팩트 프레임(절차적 폴백): 프레임 1 = 흰 바탕 + 검은 방사선(흑백 고대비), 프레임 2 = 검은 바탕 + 흰 방사선(반전).
+	-- 둘 다 ColorCorrectionEffect(채도 -1)와 함께 나가고 ImpactFrameHold 가 지나면 UI·효과를 전부 제거한다.
+	local impactGui = Instance.new("Frame")
+	impactGui.Name = "ImpactFrame"
+	impactGui.Size = UDim2.fromScale(1, 1)
+	impactGui.BackgroundTransparency = 1
+	impactGui.BorderSizePixel = 0
+	impactGui.Active = false
+	impactGui.Visible = false
+	impactGui.ZIndex = 60
+	impactGui.Parent = refs.root
+	local impactBg = Instance.new("Frame")
+	impactBg.Name = "Card"
+	impactBg.Size = UDim2.fromScale(1, 1)
+	impactBg.BorderSizePixel = 0
+	impactBg.Active = false
+	impactBg.ZIndex = 61
+	impactBg.Parent = impactGui
+	local impactSpokes = {}
+	local spokeCount = Config.Fx.ImpactFrameSpokes
+	for i = 1, spokeCount do
+		local spoke = Instance.new("Frame")
+		spoke.Name = "Spoke" .. i
+		spoke.AnchorPoint = Vector2.new(0.5, 0.5)
+		spoke.Position = UDim2.fromScale(0.5, 0.5)
+		spoke.Size = UDim2.new(1.8, 0, 0, 3 + (i % 3) * 4)
+		spoke.Rotation = (i - 1) * 180 / spokeCount
+		spoke.BorderSizePixel = 0
+		spoke.Active = false
+		spoke.ZIndex = 62
+		spoke.Parent = impactGui
+		impactSpokes[i] = spoke
+	end
+	local impact = nil
+	local impactCc = nil
+	local impactReadyAt = 0
+	self.impactGui = impactGui
+
+	local function paintImpact(frameIndex)
+		local white = frameIndex == 1
+		impactBg.BackgroundColor3 = white and Color3.fromRGB(250, 250, 250) or Color3.fromRGB(8, 8, 10)
+		impactBg.BackgroundTransparency = white and 0.12 or 0.1
+		for _, spoke in ipairs(impactSpokes) do
+			spoke.BackgroundColor3 = white and Color3.fromRGB(8, 8, 10) or Color3.fromRGB(250, 250, 250)
+		end
+		if impactCc then
+			pcall(function()
+				impactCc.Brightness = white and 0.25 or -0.15
+				impactCc.Contrast = white and 0.5 or 0.9
+			end)
+		end
+	end
+
+	local function endImpact()
+		impact = nil
+		impactGui.Visible = false
+		if impactCc then
+			pcall(function()
+				impactCc:Destroy()
+			end)
+			impactCc = nil
+		end
+	end
+
+	-- 발동에 성공하면 true. 이미 진행 중이거나 쿨다운 중이면 false(연타 시 깜빡임 방지).
+	function self.impactFrame()
+		local cfg = Config.Fx
+		if not cfg.ImpactFrameOn or impact or clock < impactReadyAt then
+			return false
+		end
+		impactReadyAt = clock + cfg.ImpactFrameCooldown
+		impact = { age = 0, frame = 1 }
+		local ok, effect = pcall(function()
+			local cc = Instance.new("ColorCorrectionEffect")
+			cc.Name = "SB_ImpactCC"
+			cc.Saturation = -1
+			cc.Parent = Lighting
+			return cc
+		end)
+		impactCc = ok and effect or nil
+		paintImpact(1)
+		impactGui.Visible = true
+		self.stats.impactFrames = self.stats.impactFrames + 1
+		return true
+	end
+
+	function self.impactActive()
+		return impact ~= nil
+	end
+
+	-- 가드 적중: 파란 큐브가 한 번 번쩍이고 공격자 쪽으로 파란 충격파 링이 퍼진다
+	function self.guardShock(pos, direction)
+		local fxc = Config.Fx
+		local blue = Color3.fromRGB(110, 190, 255)
+		local facing = flatDir(direction)
+		local center = pos + facing * 1.4
+		spawn("flash", {
+			Material = Enum.Material.Neon,
+			Color = blue,
+			Transparency = 0.4,
+			Size = Vector3.new(3.8, 3.8, 3.8),
+			CFrame = CFrame.new(pos) * CFrame.Angles(0, math.rad(25), 0),
+		}, fxc.GuardCubeLife, function(part, t)
+			local s = 3.8 + 1.6 * t
+			part.Size = Vector3.new(s, s, s)
+			part.Transparency = 0.4 + 0.6 * t
+		end)
+		local base = CFrame.new(center, center + facing) * CFrame.Angles(0, math.rad(90), 0)
+		spawn("flash", {
+			Shape = Enum.PartType.Cylinder,
+			Material = Enum.Material.Neon,
+			Color = blue,
+			Transparency = 0.15,
+			Size = Vector3.new(0.3, 2, 2),
+			CFrame = base,
+		}, fxc.GuardShockLife, function(part, t)
+			local ease = 1 - (1 - t) * (1 - t)
+			local d = 2 + 9 * ease
+			part.Size = Vector3.new(0.3 * (1 - t * 0.7), d, d)
+			part.Transparency = 0.15 + 0.85 * t * t
+			part.CFrame = base
+		end)
+		self.ring(pos - Vector3.new(0, 2.8, 0), blue, 6)
+	end
+
+	-- 가드 브레이크: 큐브가 한 프레임 보이다가 2×2×2 옥탄트 8조각으로 쪼개져 회전하며 흩어지고 낙하한다
+	function self.shatterCube(pos, color, count, speed)
+		local fxc = Config.Fx
+		count = math.min(count or fxc.BreakShards, 8)
+		speed = speed or fxc.BreakShardSpeed
+		local life = fxc.BreakShardLife
+		local floorY = pos.Y - 2.6
+		spawn("flash", {
+			Material = Enum.Material.Neon,
+			Color = color,
+			Transparency = 0.3,
+			Size = Vector3.new(4, 4, 4),
+			CFrame = CFrame.new(pos),
+		}, 0.1, function(part, t)
+			local s = 4 + 1.5 * t
+			part.Size = Vector3.new(s, s, s)
+			part.Transparency = 0.3 + 0.7 * t
+		end)
+		for i = 1, count do
+			local ix, iy, iz = (i - 1) % 2, math.floor((i - 1) / 2) % 2, math.floor((i - 1) / 4) % 2
+			local offset = Vector3.new(ix * 2 - 1, iy * 2 - 1, iz * 2 - 1)
+			local vel = (offset + Vector3.new(0, 0.5, 0)).Unit * (speed * (0.7 + math.random() * 0.5))
+			local spin = Vector3.new(math.random() * 9, math.random() * 9, math.random() * 9)
+			local start = pos + offset * 0.9
+			local size = 1.3 + math.random() * 0.4
+			spawn("debris", {
+				Material = Enum.Material.Neon,
+				Color = (i % 2 == 0) and color or Color3.fromRGB(235, 245, 255),
+				Transparency = 0.2,
+				Size = Vector3.new(size, size, size),
+				CFrame = CFrame.new(start),
+			}, life, function(part, t)
+				local seconds = t * life
+				local at = start + vel * seconds - Vector3.new(0, 0.5 * 52 * seconds * seconds, 0)
+				if at.Y < floorY then
+					at = Vector3.new(at.X, floorY, at.Z)
+				end
+				part.CFrame = CFrame.new(at) * CFrame.Angles(spin.X * seconds, spin.Y * seconds, spin.Z * seconds)
+				part.Transparency = 0.2 + 0.8 * math.max(0, (t - 0.55) / 0.45)
+				local s = size * (1 - 0.4 * t)
+				part.Size = Vector3.new(s, s, s)
+			end)
+		end
+		self.stats.shatters = self.stats.shatters + 1
+	end
+
+	-- 대시 잔상: 몸통+머리 2파트 × GhostCount 장이 이동 반대쪽에 시간차로 나타났다 0.15초 만에 사라진다(회수형)
+	function self.ghosts(pos, direction, color, count)
+		local fxc = Config.Fx
+		local facing = flatDir(direction)
+		count = count or fxc.GhostCount
+		for i = 1, count do
+			local at = pos - facing * (1.5 * i)
+			local delay = (i - 1) * fxc.GhostGap
+			local life = fxc.GhostLife + delay
+			spawn("flash", {
+				Material = Enum.Material.Neon,
+				Color = color,
+				Transparency = 1,
+				Size = Vector3.new(2, 2, 1),
+				CFrame = CFrame.new(at, at + facing),
+			}, life, function(part, t)
+				local age = t * life
+				if age < delay then
+					part.Transparency = 1
+					return
+				end
+				part.Transparency = 0.5 + 0.5 * ((age - delay) / fxc.GhostLife)
+			end)
+			spawn("flash", {
+				Shape = Enum.PartType.Ball,
+				Material = Enum.Material.Neon,
+				Color = color,
+				Transparency = 1,
+				Size = Vector3.new(1.2, 1.2, 1.2),
+				CFrame = CFrame.new(at + Vector3.new(0, 1.6, 0)),
+			}, life, function(part, t)
+				local age = t * life
+				if age < delay then
+					part.Transparency = 1
+					return
+				end
+				part.Transparency = 0.5 + 0.5 * ((age - delay) / fxc.GhostLife)
+			end)
+		end
+	end
+
+	-- 다운슬램: 4타 다운 자리의 지면이 각진 파편으로 솟고 균열 6줄이 남는다(같은 자리 SlamThrottle 초 안에는 한 번만)
+	local lastSlamAt, lastSlamPos = -10, nil
+	function self.slam(ground, color)
+		local fxc = Config.Fx
+		if lastSlamPos and clock - lastSlamAt < fxc.SlamThrottle and (ground - lastSlamPos).Magnitude < 10 then
+			return false
+		end
+		lastSlamAt, lastSlamPos = clock, ground
+		self.crater(ground, fxc.SlamShards, nil)
+		self.ring(ground, color, 11)
+		self.dust(ground, 6)
+		for i = 1, 6 do
+			local angle = (i / 6) * math.pi * 2 + 0.3
+			local out = Vector3.new(math.cos(angle), 0, math.sin(angle))
+			spawn("debris", {
+				Material = Enum.Material.Slate,
+				Color = Color3.fromRGB(34, 32, 38),
+				Size = Vector3.new(0.35, 0.08, 4.5),
+				CFrame = CFrame.new(ground + out * 2.7 + Vector3.new(0, 0.1, 0), ground + out * 5 + Vector3.new(0, 0.1, 0)),
+			}, 1.4, function(part, t)
+				part.Transparency = math.max(0, (t - 0.65) / 0.35)
+			end)
+		end
+		self.stats.slams = self.stats.slams + 1
+		return true
+	end
+
+	-- 벽 콤보: 담장 안쪽 면에 균열 + 흰 충격 플래시 + 먼지(대미지·넉백과 무관한 연출)
+	function self.wallPin(pos, color, big)
+		local flatOut = Vector3.new(pos.X, 0, pos.Z)
+		if flatOut.Magnitude < 1 then
+			return false
+		end
+		local out = flatOut.Unit
+		local reach = Config.Arena.FfaRadius - 1.55
+		local face = Vector3.new(out.X * reach, pos.Y, out.Z * reach)
+		local base = CFrame.new(face, face - out)
+		local cracks = big and 6 or 3
+		for i = 1, cracks do
+			local angle = (i / cracks) * math.pi * 2
+			local length = big and 4.2 or 2.4
+			local cf = base * CFrame.Angles(0, 0, angle) * CFrame.new(0, length * 0.5 + 0.2, 0)
+			spawn("debris", {
+				Material = Enum.Material.Slate,
+				Color = Color3.fromRGB(30, 28, 34),
+				Size = Vector3.new(0.18, length, 0.1),
+				CFrame = cf,
+			}, Config.Fx.WallCrackLife, function(part, t)
+				part.Transparency = math.max(0, (t - 0.6) / 0.4)
+			end)
+		end
+		self.flare(face - out * 0.4, color, big and 4 or 2.6, 0.18)
+		self.dust(Vector3.new(face.X, pos.Y - 2.6, face.Z) - out * 0.8, 3)
+		self.stats.wallPins = self.stats.wallPins + 1
+		return true
+	end
+
+	-- 피니셔 그랩(킬 확정 연출): 검은 연기 1덩어리 + 각진 파편 8 + 흰 섬광 1회. 컷은 없고 카메라만 살짝 밀고 들어간다.
+	local lastFinisherAt = -10
+	function self.finisherGrab(pos, direction, color, involved)
+		local fxc = Config.Fx
+		if not involved and clock - lastFinisherAt < 2 then
+			return false
+		end
+		lastFinisherAt = clock
+		spawn("dust", {
+			Shape = Enum.PartType.Ball,
+			Color = Color3.fromRGB(26, 24, 30),
+			Transparency = 0.2,
+			Size = Vector3.new(3, 3, 3),
+			CFrame = CFrame.new(pos),
+		}, 1.0, function(part, t)
+			local s = 3 + 5 * t
+			part.Size = Vector3.new(s, s, s)
+			part.Transparency = 0.2 + 0.8 * t * t
+			part.CFrame = CFrame.new(pos + Vector3.new(0, 1.5 * t, 0))
+		end)
+		local facing = flatDir(direction)
+		for i = 1, fxc.FinisherShards do
+			local angle = (i / fxc.FinisherShards) * math.pi * 2 + math.random() * 0.4
+			local dir = (Vector3.new(math.cos(angle), 0.45 + math.random() * 0.5, math.sin(angle)) + facing * 0.5).Unit
+			local speed = 14 + math.random() * 9
+			local spin = Vector3.new(math.random() * 6, math.random() * 6, math.random() * 6)
+			local size = 0.7 + math.random() * 0.7
+			spawn("debris", {
+				ClassName = "WedgePart",
+				Material = Enum.Material.Concrete,
+				Color = (i % 3 == 0) and color or Color3.fromRGB(120, 118, 126),
+				Size = Vector3.new(size, size, size * 1.4),
+				CFrame = CFrame.new(pos),
+			}, 0.9, function(part, t)
+				local seconds = t * 0.9
+				local at = pos + dir * (speed * seconds) - Vector3.new(0, 0.5 * 40 * seconds * seconds, 0)
+				part.CFrame = CFrame.new(at) * CFrame.Angles(spin.X * seconds, spin.Y * seconds, 0)
+				part.Transparency = math.max(0, (t - 0.7) / 0.3)
+			end)
+		end
+		self.flare(pos + Vector3.new(0, 1, 0), Color3.fromRGB(255, 255, 255), 5.5, 0.22)
+		if involved then
+			self.finishCam()
+			self.hitstop(fxc.Hitstop.heavy)
+		end
+		self.stats.finishers = self.stats.finishers + 1
+		return true
+	end
+
+	-- 각성(버서크) 진입 오라: 지면 링 2겹 + 위로 솟는 빛기둥 + 스파크(1회성, 지속 오라는 HUD 스킬바가 맡는다)
+	function self.awakenAura(pos, color)
+		local ground = pos - Vector3.new(0, 2.8, 0)
+		self.ring(ground, color, 9)
+		self.ring(ground, Color3.fromRGB(255, 255, 255), 5)
+		spawn("flash", {
+			Shape = Enum.PartType.Cylinder,
+			Material = Enum.Material.Neon,
+			Color = color,
+			Transparency = 0.4,
+			Size = Vector3.new(14, 4, 4),
+			CFrame = CFrame.new(pos + Vector3.new(0, 6, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		}, 0.7, function(part, t)
+			local d = 4 * (1 - t)
+			part.Size = Vector3.new(14 + 10 * t, d, d)
+			part.Transparency = 0.4 + 0.6 * t
+		end)
+		self.sparks(pos, color, 6)
+		self.dust(ground, 4)
+	end
+
 	-- 매 프레임 ----------------------------------------------------------------
 	function self.step(dt)
 		clock = clock + dt
 		Hud.step(refs, dt)
+
+		-- 임팩트 프레임: 히트스톱과 무관하게 실시간으로 2프레임만 보이고 끝나면 전부 제거
+		if impact then
+			impact.age = impact.age + dt
+			local hold = Config.Fx.ImpactFrameHold
+			if impact.age >= hold then
+				endImpact()
+			elseif impact.frame == 1 and impact.age >= hold * 0.5 then
+				impact.frame = 2
+				paintImpact(2)
+			end
+		end
 
 		-- 히트스톱 해제
 		if frozenTracks and clock >= hitstopUntil then
@@ -622,7 +1015,7 @@ function Fx.new(refs)
 		for i = #effects, 1, -1 do
 			local e = effects[i]
 			if not frozen then
-				e.age = e.age + dt
+				e.age = e.age + dt * timeScale
 			end
 			local t = math.min(1, e.age / e.life)
 			if e.part.Parent then
@@ -647,12 +1040,47 @@ function Fx.new(refs)
 				if fovPunch < 0.05 then
 					fovPunch = 0
 				end
+				-- 방향성 펀치는 쉐이크보다 느리게 돌아온다(타격 방향으로 밀렸다가 복귀)
+				if punchVec.Magnitude > 0 then
+					punchVec = punchVec * math.max(0, 1 - dt * Config.Fx.CamPunchDecay)
+					if punchVec.Magnitude < 0.02 then
+						punchVec = Vector3.new(0, 0, 0)
+					end
+				end
+				if finishCam then
+					finishCam.age = finishCam.age + dt
+					if finishCam.age >= Config.Fx.FinisherDuration then
+						finishCam = nil
+					end
+				end
+			end
+			local locked = false
+			pcall(function()
+				locked = self.cameraLocked ~= nil and self.cameraLocked() == true
+			end)
+			if locked then
+				-- 컷씬이 카메라를 쥐고 있는 동안은 펀치/푸시인이 남지 않게 비운다
+				punchVec = Vector3.new(0, 0, 0)
+				finishCam = nil
 			end
 			pcall(function()
-				if self.cameraLocked and self.cameraLocked() then
+				if locked then
 					return
 				end
-				camera.FieldOfView = baseFov + fovPunch
+				local fovOffset = fovPunch
+				if finishCam then
+					local u = math.min(1, finishCam.age / Config.Fx.FinisherDuration)
+					local k = math.sin(math.pi * u)
+					fovOffset = fovOffset - 5 * k
+					camera.FieldOfView = baseFov + fovOffset
+					camera.CFrame = camera.CFrame * CFrame.new(0, 0, -Config.Fx.FinisherPush * k)
+						* CFrame.Angles(0, 0, math.rad(Config.Fx.FinisherTilt * k * finishCam.side))
+				else
+					camera.FieldOfView = baseFov + fovOffset
+				end
+				if punchVec.Magnitude > 0 then
+					camera.CFrame = camera.CFrame + punchVec
+				end
 				if shakeAmp > 0 then
 					local ox = (math.random() - 0.5) * shakeAmp * 0.5
 					local oy = (math.random() - 0.5) * shakeAmp * 0.5
@@ -703,6 +1131,8 @@ function Fx.new(refs)
 			local ground = position - Vector3.new(0, 2.8, 0)
 			-- 24명이 동시에 싸우는 서버: 내가 관여하지 않은 먼 교전은 파트를 만들지 않고 소리만 약하게 낸다
 			local far = weight < fx.FarVfxCut
+			local hitDir = toVec(payload.direction, Vector3.new(0, 0, 1))
+			local involvedHit = localId ~= nil and (payload.attacker == localId or payload.victim == localId)
 			if not far then
 				self.sparks(position, color, tier == "light" and 4 or 6)
 				self.flare(position, color, fx.HitFlareScale[tier], fx.HitFlareLife)
@@ -713,17 +1143,45 @@ function Fx.new(refs)
 					self.dust(ground, 5)
 				end
 				if tier == "heavy" then
-					self.crater(ground, 8, nil)
+					if payload.down then
+						-- 4타 다운: 일반 크레이터 대신 다운슬램(각진 파편 + 지면 균열)
+						if not self.slam(ground, color) then
+							self.crater(ground, 8, nil)
+						end
+					else
+						self.crater(ground, 8, nil)
+					end
 				elseif tier == "ult" then
 					self.crater(ground, 12, nil)
 					self.ring(ground, color, 14)
 				end
+				if payload.wallPin then
+					self.wallPin(position, color, payload.down)
+					-- 벽 콤보: 잔상 2장이 공격자 쪽으로 겹쳐 남는다
+					self.ghosts(position, hitDir, color, 2)
+				end
+				if payload.grab then
+					self.finisherGrab(position, hitDir, color, involvedHit)
+				end
 			end
 			if weight > 0 then
 				self.shake(fx.Shake[tier] * weight, fx.FovPunch[tier] * weight)
+				-- 방향성 카메라 펀치: 타격 방향으로 밀리고, 다운이면 아래로도 눌린다
+				local push = hitDir * (fx.CamPunch[tier] * weight)
+				if payload.down then
+					push = push + Vector3.new(0, -fx.CamPunch[tier] * 0.5 * weight, 0)
+				end
+				if payload.wallPin then
+					push = push + Vector3.new(0, -fx.CamPunch[tier] * 0.3 * weight, 0)
+				end
+				self.punch(push)
 			end
-			if payload.attacker == localId or payload.victim == localId then
+			if involvedHit then
 				self.hitstop(fx.Hitstop[tier])
+				-- 4타 피니시: 히트스톱과 같은 순간에 2프레임 임팩트 프레임(내가 관여한 타격만)
+				if payload.down and payload.hitIndex == Config.Combat.ComboHits then
+					self.impactFrame()
+				end
 			end
 			-- 맞은 자리에 숫자를 띄운다(내 타격=금색, 내가 맞으면 흰색/강타=빨강)
 			local mine = payload.attacker == localId
@@ -770,9 +1228,14 @@ function Fx.new(refs)
 			if not far then
 				self.sparks(position, Color3.fromRGB(200, 220, 255), 3)
 				self.flare(position, Color3.fromRGB(200, 220, 255), 2.4)
+				-- 가드 적중: 파란 큐브 번쩍임 + 공격자 쪽 파란 충격파
+				self.guardShock(position, toVec(payload.direction, Vector3.new(0, 0, 1)))
+			end
+			if localId ~= nil and (payload.victim == localId or payload.attacker == localId) then
+				self.punch(toVec(payload.direction, Vector3.new(0, 0, 1)) * fx.CamPunch.light)
 			end
 			self.sfx("block", position, relevance(payload.attacker, payload.victim, position))
-			elseif kind == "perfect" then
+		elseif kind == "perfect" then
 			local blue = Color3.fromRGB(120, 210, 255)
 			if not far then
 				self.sparks(position, blue, 6)
@@ -794,13 +1257,43 @@ function Fx.new(refs)
 			if not far then
 				self.sparks(position, Color3.fromRGB(255, 160, 90), 5)
 				self.flare(position, Color3.fromRGB(255, 160, 90), 3.4)
+				-- 가드 큐브가 8조각으로 부서져 흩어진다
+				self.shatterCube(position, Color3.fromRGB(150, 205, 255), fx.BreakShards)
 			end
-			self.sfx("guardBreak", position, relevance(nil, payload.victim, position))
-			elseif kind == "dash" then
+			if localId ~= nil and (payload.victim == localId or payload.attacker == localId) then
+				local breakDir = toVec(payload.direction, Vector3.new(0, 0, 1))
+				self.shake(fx.Shake.heavy, fx.FovPunch.heavy)
+				self.punch(breakDir * fx.CamPunch.heavy)
+				self.hitstop(fx.Hitstop.heavy)
+				self.impactFrame()
+			end
+			self.sfx("guardBreak", position, relevance(payload.attacker, payload.victim, position))
+		elseif kind == "dash" then
+			local dashDir = toVec(payload.direction, Vector3.new(0, 0, 1))
 			if not far then
 				self.dust(position - Vector3.new(0, 2.8, 0), 4)
+				if payload.ghost then
+					-- 일반 대시는 흰색, 기상 대시는 연청색 잔상 + 바닥 링
+					self.ghosts(position, dashDir, payload.wake and Color3.fromRGB(140, 215, 255) or Color3.fromRGB(235, 242, 255))
+				end
+				if payload.wake then
+					self.ring(position - Vector3.new(0, 2.8, 0), Color3.fromRGB(140, 215, 255), 6)
+				end
 			end
-			self.sfx("dash", position, relevance(payload.id, nil, position))
+			if payload.wake and payload.id == localId then
+				self.say("RECOVER", Color3.fromRGB(140, 215, 255), 0.5)
+			end
+			self.sfx("dash", position, relevance(payload.id, nil, position), payload.wake and 1.25 or 1)
+		elseif kind == "awaken" then
+			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
+			local aura = kit and kit.ult.mode and kit.ult.mode.aura or (kit and kit.color) or Color3.fromRGB(255, 220, 140)
+			if not far then
+				self.awakenAura(position, aura)
+			end
+			if payload.id == localId then
+				self.flashColor(aura, 0.3)
+				self.say(kit and kit.ult.mode and kit.ult.mode.gauge or "AWAKEN", aura, 1.2)
+			end
 		elseif kind == "skill_fx" then
 			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
 			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)

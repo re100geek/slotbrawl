@@ -1063,6 +1063,416 @@ do
 	UIS.GetLastInputType = nil
 end
 
+-- V: Step 1.5 전투 연출(임팩트 프레임 · 카메라 펀치 · 가드/기동/피니셔) --------------------
+;(function()
+	G.SET_LOCAL_PLAYER(player)
+	local Lighting = game:GetService("Lighting")
+	local function countNamed(parent, name)
+		local n = 0
+		for _, child in ipairs(parent:GetChildren()) do
+			if child.Name == name then
+				n = n + 1
+			end
+		end
+		return n
+	end
+	local f = Fx.new(gui)
+	local me = f.localId
+	local near, far = { 0, 3, 0 }, { 400, 3, 0 }
+	local function run(seconds)
+		local n = math.ceil(seconds / 0.05)
+		for _ = 1, n do
+			GAME.step(0.05)
+			f.step(0.05)
+		end
+	end
+	local function drain()
+		run(5)
+	end
+	drain()
+	local cap = Config.Fx.FlashCap + Config.Fx.SparkCap + Config.Fx.DustCap + Config.Fx.MaxDebrisParts
+
+	-- V1: 임팩트 프레임: 발동 → Lighting 에 ColorCorrection 1개 + UI 표시 → ImpactFrameHold 뒤 둘 다 제거 · 쿨다운
+	local fired = f.impactFrame()
+	local ccDuring = countNamed(Lighting, "SB_ImpactCC")
+	local uiDuring = f.impactGui.Visible
+	local again = f.impactFrame()
+	run(Config.Fx.ImpactFrameHold + 0.1)
+	check("V1 임팩트 프레임: 발동 시 ColorCorrection 1 + UI 표시, 진행 중 재발동 거부, 0.066초 뒤 둘 다 제거",
+		fired == true and ccDuring == 1 and uiDuring == true and again == false and countNamed(Lighting, "SB_ImpactCC") == 0
+			and f.impactGui.Visible == false and f.impactActive() == false,
+		string.format("fired=%s cc=%d ui=%s again=%s", tostring(fired), ccDuring, tostring(uiDuring), tostring(again)))
+	local cooled = f.impactFrame()
+	run(Config.Fx.ImpactFrameCooldown + 0.1)
+	local afterCool = f.impactFrame()
+	run(Config.Fx.ImpactFrameHold + 0.1)
+	check("V1b 쿨다운(1초) 안 재발동 거부 · 지나면 허용", cooled == false and afterCool == true)
+
+	-- V1c: 20회 연속 발동 후 Lighting/HUD 잔여 0
+	for _ = 1, 20 do
+		run(Config.Fx.ImpactFrameCooldown + 0.05)
+		f.impactFrame()
+		run(Config.Fx.ImpactFrameHold + 0.05)
+	end
+	check("V1c 임팩트 프레임 20회 연속: ColorCorrection 잔여 0 · UI 숨김", countNamed(Lighting, "SB_ImpactCC") == 0
+		and f.impactGui.Visible == false and f.stats.impactFrames >= 22, tostring(f.stats.impactFrames))
+
+	-- V2: 방향성 카메라 펀치: 더 센 펀치가 이기고, 시간이 지나면 0 으로 돌아온다(모형 카메라는 매 프레임 재설정되지 않으므로 예외 없음만 본다)
+	local punchesBefore = f.stats.punches
+	local okPunch = pcall(function()
+		f.punch(Vector3.new(0, 0, 1) * 0.5)
+		f.punch(Vector3.new(0, 0, 1) * 0.2)
+		f.punch(Vector3.new(0, 0, 1) * 1.4)
+		run(1.0)
+	end)
+	check("V2 방향성 카메라 펀치: 약한 것은 무시(합산 금지) · 예외 없음", okPunch and f.stats.punches == punchesBefore + 2, tostring(f.stats.punches - punchesBefore))
+
+	-- V3: 가드 브레이크 8조각 큐브: 큐브 1 + 파편 8, 같은 위치 20번 연타해도 상한 이하, 시간이 지나면 0
+	local v = Vector3.new(0, 3, 0)
+	f.shatterCube(v, Color3.fromRGB(150, 205, 255), 8)
+	local shards = f.liveParts()
+	for _ = 1, 20 do
+		f.shatterCube(v, Color3.fromRGB(150, 205, 255), 8)
+	end
+	local capped = f.liveParts()
+	drain()
+	check("V3 shatterCube: 파편 8 + 큐브 1 = 9파트 · 20연타해도 풀 상한 이하 · 소멸", shards == 9 and capped <= cap and f.liveParts() == 0,
+		string.format("first=%d capped=%d after=%d", shards, capped, f.liveParts()))
+	f.shatterCube(v, Color3.fromRGB(150, 205, 255), 30)
+	check("V3b 조각 수를 30으로 요청해도 8조각(옥탄트)으로 제한", f.liveParts() == 9, tostring(f.liveParts()))
+	drain()
+
+	-- V4: 가드 충격파 / 잔상 / 다운슬램 / 벽 균열 / 피니셔 / 각성 오라가 상한 안에서 생성·소멸
+	local order = {
+		function() f.guardShock(v, Vector3.new(0, 0, 1)) end,
+		function() f.ghosts(v, Vector3.new(0, 0, 1), Color3.fromRGB(140, 215, 255)) end,
+		function() f.slam(v - Vector3.new(0, 2.8, 0), Color3.fromRGB(255, 130, 40)) end,
+		function() f.wallPin(Vector3.new(-Config.Arena.FfaRadius + 4, 3, 0), Color3.fromRGB(255, 130, 40), true) end,
+		function() f.finisherGrab(v, Vector3.new(0, 0, 1), Color3.fromRGB(255, 130, 40), true) end,
+		function() f.awakenAura(v, Color3.fromRGB(255, 200, 60)) end,
+	}
+	local names = { "guardShock", "ghosts", "slam", "wallPin", "finisherGrab", "awakenAura" }
+	local allOk, emptyNames = true, {}
+	for i, fn in ipairs(order) do
+		local ok = pcall(fn)
+		allOk = allOk and ok
+		if f.liveParts() == 0 then
+			table.insert(emptyNames, names[i])
+		end
+		drain()
+		if f.liveParts() ~= 0 then
+			allOk = false
+		end
+		f.stats.finishers = f.stats.finishers
+	end
+	check("V4 가드 충격파·잔상·다운슬램·벽 균열·피니셔·각성 오라: 예외 없이 파트 생성 후 전부 소멸", allOk and #emptyNames == 0, table.concat(emptyNames, ","))
+	check("V4b 잔상은 3장 × 2파트(몸통+머리) = 6파트(FlashCap 20 이내)", (function()
+		f.ghosts(v, Vector3.new(0, 0, 1), Color3.fromRGB(255, 255, 255))
+		local n = f.liveParts()
+		drain()
+		return n == 2 * Config.Fx.GhostCount
+	end)())
+	local slamA = f.slam(Vector3.new(0, 0.2, 0), Color3.fromRGB(255, 130, 40))
+	local slamB = f.slam(Vector3.new(1, 0.2, 0), Color3.fromRGB(255, 130, 40))
+	run(Config.Fx.SlamThrottle + 0.1)
+	local slamC = f.slam(Vector3.new(1, 0.2, 0), Color3.fromRGB(255, 130, 40))
+	drain()
+	check("V4c 다운슬램은 같은 자리 0.35초 안 재발동 거부 · 지나면 허용", slamA == true and slamB == false and slamC == true)
+	local pinOk = f.wallPin(Vector3.new(0, 3, 0), Color3.fromRGB(255, 255, 255), false)
+	check("V4d 광장 한가운데는 벽이 없어 wallPin 연출 생략", pinOk == false)
+
+	-- V5: 파티클 상한: 16~24인 난전 동시 폭주(40명분 이벤트) 후에도 풀 상한 이하
+	local peak = 0
+	for i = 1, 40 do
+		f.handle({ kind = "hit", tier = "heavy", hitIndex = 4, down = true, wallPin = (i % 2 == 0), grab = (i % 3 == 0), kitId = "nitro_striker",
+			attacker = "P:900", victim = "P:901", position = near, direction = { 0, 0, 1 }, amount = 10, v = 2 })
+		f.handle({ kind = "guard_break", attacker = "P:900", victim = "P:901", position = near, direction = { 0, 0, 1 } })
+		f.handle({ kind = "block", attacker = "P:900", victim = "P:901", position = near, direction = { 0, 0, 1 } })
+		f.handle({ kind = "dash", id = "P:900", position = near, direction = { 0, 0, 1 }, wake = true, ghost = true })
+		peak = math.max(peak, f.liveParts())
+	end
+	drain()
+	check("V5 4타 다운/가드 브레이크/가드/기상 대시 160건 폭주: 파트 합계 상한(FlashCap+SparkCap+DustCap+MaxDebris) 이하 · 전부 소멸",
+		peak <= cap and f.liveParts() == 0 and f.stats.debrisPeak <= Config.Fx.MaxDebrisParts,
+		string.format("peak=%d cap=%d debrisPeak=%d", peak, cap, f.stats.debrisPeak))
+
+	-- V6: FarVfxCut: 내가 관여하지 않은 먼 교전은 새 연출도 파트 0, 가까우면 연출
+	local farKinds = {
+		{ kind = "hit", tier = "heavy", hitIndex = 4, down = true, wallPin = true, grab = true, kitId = "nitro_striker", attacker = "P:900", victim = "P:901", position = far, direction = { 0, 0, 1 } },
+		{ kind = "block", attacker = "P:900", victim = "P:901", position = far, direction = { 0, 0, 1 } },
+		{ kind = "guard_break", attacker = "P:900", victim = "P:901", position = far, direction = { 0, 0, 1 } },
+		{ kind = "dash", id = "P:900", position = far, direction = { 0, 0, 1 }, wake = true, ghost = true },
+		{ kind = "awaken", id = "P:900", kitId = "thunder_flash", position = far },
+	}
+	local leaks = {}
+	for _, ev in ipairs(farKinds) do
+		pcall(f.handle, ev)
+		if f.liveParts() > 0 then
+			table.insert(leaks, ev.kind)
+		end
+		drain()
+	end
+	local nearShown = 0
+	for _, ev in ipairs(farKinds) do
+		ev.position = near
+		pcall(f.handle, ev)
+		if f.liveParts() > 0 then
+			nearShown = nearShown + 1
+		end
+		drain()
+	end
+	check("V6 FarVfxCut: 먼 교전(400스터드) 신규 연출 5종 파트 0 · 같은 5종이 가까우면 모두 연출", #leaks == 0 and nearShown == 5,
+		table.concat(leaks, ",") .. " near=" .. nearShown)
+
+	-- V7: 임팩트 프레임은 "내가 관여한" 4타/가드 브레이크에서만, 남의 교전에서는 터지지 않는다
+	drain()
+	run(Config.Fx.ImpactFrameCooldown + 0.1)
+	local before = f.stats.impactFrames
+	f.handle({ kind = "hit", tier = "heavy", hitIndex = 4, down = true, attacker = "P:900", victim = "P:901", position = near, direction = { 0, 0, 1 } })
+	f.handle({ kind = "guard_break", attacker = "P:900", victim = "P:901", position = near, direction = { 0, 0, 1 } })
+	local others = f.stats.impactFrames - before
+	f.handle({ kind = "hit", tier = "light", hitIndex = 2, attacker = me, victim = "P:901", position = near, direction = { 0, 0, 1 } })
+	local light = f.stats.impactFrames - before
+	f.handle({ kind = "hit", tier = "heavy", hitIndex = 4, down = true, attacker = me, victim = "P:901", position = near, direction = { 0, 0, 1 } })
+	local mine = f.stats.impactFrames - before
+	run(Config.Fx.ImpactFrameHold + 0.1)
+	run(Config.Fx.ImpactFrameCooldown + 0.1)
+	f.handle({ kind = "guard_break", attacker = "P:900", victim = me, position = near, direction = { 0, 0, 1 } })
+	local gbreak = f.stats.impactFrames - before
+	run(Config.Fx.ImpactFrameHold + 0.1)
+	check("V7 임팩트 프레임: 남의 4타/가드 브레이크 0 · 내 1~3타 0 · 내 4타 1 · 내가 가드 브레이크 당하면 1 더",
+		others == 0 and light == 0 and mine == 1 and gbreak == 2, string.format("%d/%d/%d/%d", others, light, mine, gbreak))
+	drain()
+
+	-- V8: 컷씬 슬로모션 배율: 느려지면 파트가 늦게 사라지고, 1 로 돌리면 정상
+	f.setTimeScale(0.25)
+	f.ring(v, Color3.fromRGB(255, 255, 255), 6)
+	run(0.45)
+	local aliveSlow = f.liveParts()
+	f.setTimeScale(1)
+	run(0.6)
+	check("V8 setTimeScale(0.25): 0.45초 링(수명 0.45)이 슬로모션에서는 살아 있고 1 로 복귀하면 소멸",
+		aliveSlow >= 1 and f.liveParts() == 0 and f.timeScale() == 1, tostring(aliveSlow))
+	drain()
+end)()
+
+-- C: 궁 컷씬 TSB 문법(암전 · 레터박스 · 어둡게 · 타이포 · 슬로모션 · 임팩트 · 복귀) ---------------
+;(function()
+	G.SET_LOCAL_PLAYER(player)
+	registerModule("Cutscene", "src/StarterPlayer/StarterPlayerScripts/Controllers/Cutscene.lua", Controllers)
+	local okCs, Cutscene = pcall(require, Controllers.Cutscene)
+	check("C0 Cutscene 모듈 require", okCs, tostring(Cutscene))
+	if not okCs then
+		return
+	end
+	local Lighting = game:GetService("Lighting")
+	local camera = workspace.CurrentCamera
+	local CUT = Config.Fx.Cut
+	local function countNamed(parent, name)
+		local n = 0
+		for _, child in ipairs(parent:GetChildren()) do
+			if child.Name == name then
+				n = n + 1
+			end
+		end
+		return n
+	end
+	local f = Fx.new(gui)
+	local me = f.localId
+	local cs = Cutscene.new(player.PlayerGui, f)
+	local function tick(dt)
+		GAME.step(dt)
+		f.step(dt)
+		cs.step(dt)
+	end
+	local function run(seconds)
+		for _ = 1, math.ceil(seconds / 0.05) do
+			tick(0.05)
+		end
+	end
+	local function clean()
+		return countNamed(Lighting, "SB_CutsceneGrade") == 0 and cs.top.Visible == false and cs.bottom.Visible == false
+			and cs.title.Visible == false and cs.blackout.Visible == false and f.timeScale() == 1 and not cs.isActive()
+	end
+	local ult = KitTable.get("elastic_brawler").ult
+	local function payload(caster, victim, kitId)
+		local kit = KitTable.get(kitId or "elastic_brawler")
+		return {
+			kitId = kit.id, casterId = caster, victimId = victim,
+			origin = { 0, 3, 0 }, look = { 0, 0, 1 }, victimPos = { 0, 3, 8 },
+			duration = kit.ult.duration, impactTime = kit.ult.impactTime, beats = kit.ult.beats,
+		}
+	end
+
+	-- C1: 진입 직후: 카메라 Scriptable · 레터박스 · 암전 · 어둡게(색보정 1개)
+	local framesBefore = f.stats.impactFrames
+	cs.play(payload(me, "P:901"))
+	local entered = camera.CameraType == "Enum.CameraType.Scriptable" and cs.top.Visible and cs.bottom.Visible
+		and cs.blackout.Visible and cs.blackout.BackgroundTransparency == 0 and countNamed(Lighting, "SB_CutsceneGrade") == 1
+	check("C1 시전자 진입: 카메라 Scriptable · 레터박스 · 암전 컷 · 배경 어둡게(ColorCorrection 1개)", entered)
+
+	-- C2: 암전이 걷히고(0.12초) 비트2(0.6초)에서 궁 이름 타이포가 찍힌다
+	run(CUT.BlackoutTime + 0.1)
+	local blackoutGone = cs.blackout.BackgroundTransparency == 1
+	local titleBefore = cs.title.Visible
+	run(ult.beats[1] - CUT.BlackoutTime - 0.1 + 0.1)
+	check("C2 암전은 0.12초 뒤 걷히고 · 궁 이름 타이포는 비트2 에서 켜진다(COLOSSAL BARRAGE · 키트색)",
+		blackoutGone and titleBefore == false and cs.title.Visible and cs.title.Text == ult.name
+			and cs.title.TextColor3 == KitTable.get("elastic_brawler").color, cs.title.Text)
+
+	-- C3: 슬로모션 줌: 임팩트 직전 0.34초 동안만 월드 시간 배율 0.3 · 임팩트 뒤 1
+	run(ult.impactTime - CUT.SlowWindow + 0.1 - (ult.beats[1] + 0.1))
+	local slowed = f.timeScale() == CUT.SlowScale
+	run(CUT.SlowWindow)
+	local afterImpact = f.timeScale()
+	check("C3 슬로모션: 임팩트 직전 timeScale=0.3 · 임팩트 이후 1 로 복귀", slowed and afterImpact == 1,
+		string.format("slow=%s after=%s", tostring(slowed), tostring(afterImpact)))
+	check("C3b 임팩트 순간 임팩트 프레임(내가 시전자) 발동", f.stats.impactFrames == framesBefore + 1, tostring(f.stats.impactFrames - framesBefore))
+	run(Config.Fx.ImpactFrameHold + 0.1)
+
+	-- C4: 정상 종료: 카메라는 곧바로 끊기지 않고 ReturnBlend 동안 보간 → restore() 1회 → Custom
+	local restoresBefore = cs.restores
+	run(ult.duration - ult.impactTime - CUT.SlowWindow + 0.1)
+	local returningNow = cs.isReturning()
+	local stillScripted = camera.CameraType == "Enum.CameraType.Scriptable"
+	run(CUT.ReturnBlend + 0.2)
+	check("C4 정상 종료: 복귀 보간 중에는 Scriptable 유지 → ReturnBlend 후 restore() 1회 · Custom · 모든 화면 효과 정리",
+		returningNow and stillScripted and cs.restores == restoresBefore + 1 and camera.CameraType == "Enum.CameraType.Custom" and clean(),
+		string.format("returning=%s scripted=%s restores=%d", tostring(returningNow), tostring(stillScripted), cs.restores - restoresBefore))
+
+	-- C5: 중단(abort)·서버 abort 신호: 즉시 복원
+	cs.play(payload(me, "P:901"))
+	run(0.9)
+	cs.abort()
+	check("C5 abort(): 즉시 Custom · 레터박스/타이포/어둡게/슬로모션 전부 정리", camera.CameraType == "Enum.CameraType.Custom" and clean())
+	cs.play(payload(me, "P:901"))
+	run(0.5)
+	cs.play({ abort = true, casterId = me, victimId = "P:901" })
+	check("C5b 서버 abort 페이로드(시전자 사망): 즉시 복원", camera.CameraType == "Enum.CameraType.Custom" and clean())
+
+	-- C6: 타임아웃: step 이 멈춰도(프레임 없음) duration+0.5초에 task 가 복원
+	cs.play(payload(me, "P:901"))
+	local restoresT = cs.restores
+	GAME.step(ult.duration + 0.6)
+	check("C6 타임아웃: 프레임이 멈춘 채 duration+0.5초 경과 → restore() 로 즉시 복원", cs.restores == restoresT + 1
+		and camera.CameraType == "Enum.CameraType.Custom" and clean())
+
+	-- C7: 구경꾼(관여 안 함)은 카메라·색보정·레터박스·타이포·시간 배율 모두 건드리지 않는다
+	camera.CameraType = "Enum.CameraType.Custom"
+	cs.play(payload("P:900", "P:901"))
+	run(ult.impactTime - 0.1)
+	local bystanderClean = camera.CameraType == "Enum.CameraType.Custom" and countNamed(Lighting, "SB_CutsceneGrade") == 0
+		and cs.top.Visible == false and cs.title.Visible == false and cs.blackout.Visible == false and f.timeScale() == 1
+	run(ult.duration)
+	check("C7 구경꾼 컷씬: 카메라/색보정/레터박스/타이포/암전/슬로모션 전부 무변화", bystanderClean and clean())
+
+	-- C8: 5키트 + SHOTS 가 없는 신규 키트(Step 2) 모두 같은 문법으로 재생·복구
+	local allKits = { "elastic_brawler", "nitro_striker", "thunder_flash", "saw_fiend", "infinite_void" }
+	local fake = {}
+	for k, v in pairs(KitTable.get("thunder_flash")) do
+		fake[k] = v
+	end
+	fake.id = "unit_test_kit"
+	KitTable.Kits.unit_test_kit = fake
+	table.insert(allKits, "unit_test_kit")
+	local kitsOk, kitDetail = true, ""
+	for _, kitId in ipairs(allKits) do
+		local kit = KitTable.get(kitId)
+		cs.play(payload(me, "P:901", kitId))
+		run(0.5)
+		local scripted = camera.CameraType == "Enum.CameraType.Scriptable" and countNamed(Lighting, "SB_CutsceneGrade") == 1
+		run(kit.ult.duration + CUT.ReturnBlend + 0.5)
+		if not (scripted and clean() and camera.CameraType == "Enum.CameraType.Custom") then
+			kitsOk = false
+			kitDetail = kitDetail .. kitId .. " "
+		end
+	end
+	KitTable.Kits.unit_test_kit = nil
+	check("C8 5키트 + 연출 데이터가 없는 신규 키트: 모두 카메라 잡고 → 끝나면 전부 복구", kitsOk, kitDetail)
+
+	-- C9: 20회 연속(재생→중간 abort) 후 Lighting 잔여 0
+	for _ = 1, 20 do
+		cs.play(payload(me, "P:901"))
+		run(0.3)
+		cs.abort()
+	end
+	check("C9 컷씬 20회 연속 시작·중단: ColorCorrection 잔여 0 · 카메라 Custom · 시간 배율 1", clean() and camera.CameraType == "Enum.CameraType.Custom")
+
+	-- C10: 새 컷씬이 복귀 보간 중에 시작돼도 이전 보간이 새 컷씬을 덮어쓰지 않는다
+	cs.play(payload(me, "P:901"))
+	run(ult.duration + 0.02)
+	local midReturn = cs.isReturning()
+	cs.play(payload(me, "P:901", "nitro_striker"))
+	local replaced = cs.isReturning() == false and cs.isActive()
+	run(0.4)
+	cs.abort()
+	check("C10 복귀 보간 중 새 컷씬 시작: 보간 해제 · 새 컷씬이 카메라 유지 · 이후 정상 복구", midReturn and replaced and clean())
+end)()
+
+-- A: 각성(버서크) 스킬바 4칸 교체 ---------------------------------------------------------------
+;(function()
+	G.SET_VIEWPORT(390, 844)
+	Hud.applyLayout(gui, Vector2.new(390, 844), true)
+	local keys = { "attackButton", "skillButton", "guardButton", "dashButton" }
+	local function rects()
+		local out = {}
+		for _, key in ipairs(keys) do
+			local r = G.UI_RECT(gui[key].button)
+			table.insert(out, string.format("%.0f,%.0f,%.0f,%.0f", r.x, r.y, r.w, r.h))
+		end
+		return table.concat(out, "|")
+	end
+	local function stateWith(awaken, kitId)
+		return {
+			mode = "ffa", rollIn = 20,
+			me = {
+				alive = true, hp = 80, maxHp = 100, ultGauge = 0, ko = 0, streak = 0,
+				slots = { "thunder_flash", "nitro_striker", "infinite_void" }, activeSlot = 1,
+				skillCd = { 0, 0, 0 }, synergy = {}, awaken = awaken, awakenKitId = kitId,
+			},
+		}
+	end
+	Hud.update(gui, stateWith(0, nil))
+	local layoutBefore = rects()
+	local defaults = gui.attackButton.label.Text == "ATK" and gui.skillButton.label.Text == "SKILL"
+		and gui.guardButton.label.Text == "BLOCK" and gui.dashButton.label.Text == "DASH"
+	Hud.update(gui, stateWith(7.2, "thunder_flash"))
+	local mode = KitTable.get("thunder_flash").ult.mode
+	local swapped = gui.attackButton.label.Text == mode.skills[1] and gui.skillButton.label.Text == mode.skills[2]
+		and gui.guardButton.label.Text == mode.skills[3] and gui.dashButton.label.Text == mode.skills[4]
+	check("A1 각성: 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이 각성 이름 4개(SLASH+/ARCBOLT/PARRY/FLASH)로 교체", defaults and swapped,
+		gui.attackButton.label.Text .. "/" .. gui.skillButton.label.Text .. "/" .. gui.guardButton.label.Text .. "/" .. gui.dashButton.label.Text)
+	check("A1b 각성: 4칸 테두리가 오라 색 · 칸 글자는 TextScaled(7자 이름이 칸에 맞게 줄어듦)",
+		gui.attackButton.ring.Color == mode.aura and gui.dashButton.ring.Color == mode.aura and gui.guardButton.label.TextScaled == true)
+	check("A1c 각성: 궁 바·ULT 칸이 남은 시간(STORM MODE 8s · 8s)으로 바뀌고 위치 변화 0",
+		gui.ultText.Text == "STORM MODE 8s" and gui.ultButton.label.Text == "8s" and rects() == layoutBefore, gui.ultText.Text .. " / " .. gui.ultButton.label.Text)
+	Hud.update(gui, stateWith(0, nil))
+	local restored = gui.attackButton.label.Text == "ATK" and gui.skillButton.label.Text == "SKILL"
+		and gui.guardButton.label.Text == "BLOCK" and gui.dashButton.label.Text == "DASH"
+		and gui.attackButton.label.TextScaled == false and gui.dashButton.ring.Color ~= mode.aura and gui.ultText.Text == "ULT 0%"
+	check("A2 각성 종료: 4칸 문구·테두리·궁 바가 기본으로 복귀", restored, gui.attackButton.label.Text .. " / " .. gui.ultText.Text)
+	Hud.update(gui, stateWith(5, "unknown_kit"))
+	local fallback = gui.attackButton.label.Text == "ATTACK" and gui.guardButton.label.Text == "GUARD" and gui.ultText.Text == "AWAKEN 5s"
+	Hud.update(gui, stateWith(0, nil))
+	check("A3 각성 이름이 없는 키트는 기본 이름(ATTACK/SKILL/GUARD/DASH · AWAKEN)으로 채움", fallback, gui.attackButton.label.Text)
+	-- 모든 레이아웃에서 각성 중에도 겹침·이탈 없음(문구만 바뀌므로 버튼 사각형이 같아야 한다)
+	local sweepOk = true
+	for _, size in ipairs({ { 390, 844 }, { 844, 390 }, { 360, 640 }, { 1280, 720 } }) do
+		G.SET_VIEWPORT(size[1], size[2])
+		Hud.applyLayout(gui, Vector2.new(size[1], size[2]), size[1] < 900)
+		Hud.update(gui, stateWith(0, nil))
+		local plain = rects()
+		Hud.update(gui, stateWith(9, "infinite_void"))
+		if rects() ~= plain then
+			sweepOk = false
+		end
+		Hud.update(gui, stateWith(0, nil))
+	end
+	check("A4 각성 중에도 4개 화면 크기에서 버튼 사각형 불변(레이아웃·터치 타깃 유지)", sweepOk)
+	G.SET_VIEWPORT(390, 844)
+	Hud.applyLayout(gui, Vector2.new(390, 844), true)
+end)()
+
 print("------------------------------------------------------------")
 print(string.format("SLOTBRAWL HUD check: %d passed, %d failed", passed, failed))
 if failed > 0 then

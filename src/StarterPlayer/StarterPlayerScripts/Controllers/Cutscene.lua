@@ -8,13 +8,24 @@
 	카메라를 쓰는 건 시전자와 그랩 피격자(= 로컬 플레이어가 관여한 경우)뿐이다.
 	주변 관전자는 월드 VFX 와 거리 감쇠 쉐이크만 보고, 카메라 조작권은 그대로 유지한다.
 
+	TSB 컷씬 문법(시전자·그랩 피격자의 화면에서만, 키트 무관 공통 레이어 — 신규 키트도 같은 문법을 받는다):
+	  ① 암전 컷        진입 순간 검은 화면 0.12초 → 페이드 인
+	  ② 시네마틱 레터박스 상·하 검은 띠(Config.Fx.Cut.Letterbox)가 슬라이드 인
+	  ③ 배경 어둡게     ColorCorrectionEffect(밝기·채도↓)를 컷씬 동안만 붙인다
+	  ④ 굵은 임팩트 타이포 궁 이름이 비트2에서 찍히고, 임팩트에서 흰색으로 한 번 더 터진다
+	  ⑤ 슬로모션 줌     임팩트 직전 SlowWindow 동안 월드 VFX·카메라·내 애니메이션이 SlowScale 배로 느려지며 FOV 가 좁아진다
+	  ⑥ 임팩트 프레임   임팩트 순간 흑백 → 반전 섬광 2프레임 + 흰 플래시 + 화면 여진
+	  ⑦ 잔해 지속·카메라 복귀 임팩트 뒤 연기가 남고, 카메라는 추적 시점으로 ReturnBlend 초 동안 부드럽게 돌아온다
+
 	카메라 고착 방지: 정상 종료 / 중단(abort) / 사망·리스폰 / duration + 0.5초 타임아웃 4경로가
-	모두 restore() 로 모인다. restore() 는 pcall 로 CameraType.Custom 과 레터박스 숨김을 보장한다.
+	모두 restore() 로 모인다. restore() 는 pcall 로 CameraType.Custom, 레터박스·타이포·암전·색보정·시간 배율을 보장한다.
+	정상 종료만 ReturnBlend 동안 부드럽게 복귀하고(실패 대비 failsafe 타이머 포함), 나머지 3경로는 즉시 복원한다.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local KitTable = require(Shared:WaitForChild("KitTable"))
@@ -22,7 +33,8 @@ local KitTable = require(Shared:WaitForChild("KitTable"))
 local Cutscene = {}
 
 local UP = Vector3.new(0, 1, 0)
-local LETTERBOX = 0.10
+local CUT = Config.Fx.Cut
+local LETTERBOX = CUT.Letterbox
 local SAFETY_PAD = 0.5
 local IMPACT_HOLD = Config.Fx.ImpactHold
 
@@ -66,6 +78,13 @@ local SHOTS = {
 		{ from = { f = 9.0, r = 7.0, h = 3.6 }, to = { f = 12.0, r = 9.0, h = 5.0 }, focus = "sky", fov = { 72, 70 }, shake = 0.25 },
 		{ from = { f = -6.0, r = 10.0, h = 4.0 }, to = { f = 18.0, r = 14.0, h = 6.0 }, focus = "mid", fov = { 70, 86 }, shake = 0.60 },
 	},
+}
+
+-- SHOTS 에 없는 키트(Step 2 신규 10키트)도 같은 3비트 카메라를 받는다
+local DEFAULT_SHOTS = {
+	{ from = { f = 4.5, r = 0.0, h = 1.6 }, to = { f = 3.0, r = 0.0, h = 1.9 }, focus = "caster", fov = { 62, 50 }, shake = 0.06 },
+	{ from = { f = 8.0, r = 6.0, h = 3.2 }, to = { f = 6.0, r = 5.0, h = 3.6 }, focus = "mid", fov = { 70, 72 }, shake = 0.30 },
+	{ from = { f = -3.0, r = 6.0, h = 2.5 }, to = { f = -1.0, r = 7.0, h = 5.5 }, focus = "victim", fov = { 68, 80 }, shake = 0.45 },
 }
 
 local function frameOffset(frame, o)
@@ -215,6 +234,19 @@ TIMELINES.infinite_void = function(events, p)
 	end })
 end
 
+-- TIMELINES 에 없는 키트: 키트 대표색 오브 충전 → 피격자에게 스파크 연타 → 임팩트
+TIMELINES.default = function(events, p)
+	table.insert(events, { t = 0, fn = function(c)
+		orb(c.fx, c.frame.C + c.frame.F * 1.4 + Vector3.new(0, 1.4, 0), 6, c.color, p.b1, true)
+		c.fx.ring(c.frame.C - Vector3.new(0, 2.7, 0), c.color, 7)
+	end })
+	repeating(events, p.b1, p.b2, 6, function(c, i)
+		local at = c.frame.V + Vector3.new((i % 3 - 1) * 1.2, 0.8 + (i % 3) * 0.5, 0)
+		c.fx.sparks(at, c.color, 4)
+		c.shake(0.3)
+	end)
+end
+
 -- 비트3 공통(임팩트 시점): 키트 대표색 폭발 + 크레이터 + 링
 local function impactEvent(events, p, kitId)
 	table.insert(events, { t = p.impact, fn = function(c)
@@ -242,6 +274,25 @@ local function impactEvent(events, p, kitId)
 		c.fx.flare(c.frame.V + Vector3.new(0, 1.5, 0), c.color, 9)
 		c.fx.sparks(c.frame.V + Vector3.new(0, 1.5, 0), c.color, 12)
 		c.sfx("ultImpact", c.frame.V)
+		-- ⑥ 임팩트 프레임(흑백→반전 2프레임) + 타이포 터짐 + 색보정 섬광, ⑦ 컷씬이 끝난 뒤에도 남는 연기 덩어리
+		c.impactFrame()
+		c.titlePunch()
+		c.gradeFlash()
+		for i = 1, 3 do
+			local at = c.frame.V + Vector3.new((i - 2) * 2.2, 0.5, (i % 2) * 1.6)
+			c.fx.spawn("dust", {
+				Shape = Enum.PartType.Ball,
+				Color = Color3.fromRGB(88, 84, 92),
+				Transparency = 0.45,
+				Size = Vector3.new(3, 3, 3),
+				CFrame = CFrame.new(at),
+			}, 1.8, function(part, t)
+				local s = 3 + 4 * t
+				part.Size = Vector3.new(s, s, s)
+				part.Transparency = 0.45 + 0.55 * t
+				part.CFrame = CFrame.new(at + Vector3.new(0, 3.2 * t, 0))
+			end)
+		end
 		c.fx.hitstop(Config.Fx.Hitstop.ult)
 		c.shake(Config.Fx.Shake.ult, Config.Fx.FovPunch.ult)
 		task.delay(0.22, function()
@@ -259,15 +310,53 @@ function Cutscene.new(playerGui, fx)
 	local clock = 0
 	local runs = {}
 	local cameraRun = nil
+	local returning = nil
+	local grade = nil
+	local slowOn = false
+	local titleToken = 0
+	local barsToken = 0
 	self.restores = 0
 
-	-- 레터박스(상/하 10% 검은 띠)
+	-- 화면 UI: 레터박스 상/하 띠 · 암전 · 궁 이름 타이포 ------------------------------------
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "SLOTBRAWL_CUTSCENE"
 	gui.IgnoreGuiInset = true
 	gui.ResetOnSpawn = false
 	gui.DisplayOrder = 20
 	gui.Parent = playerGui
+
+	local blackout = Instance.new("Frame")
+	blackout.Name = "Blackout"
+	blackout.Size = UDim2.fromScale(1, 1)
+	blackout.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	blackout.BackgroundTransparency = 1
+	blackout.BorderSizePixel = 0
+	blackout.Active = false
+	blackout.Visible = false
+	blackout.ZIndex = 1
+	blackout.Parent = gui
+	self.blackout = blackout
+
+	local title = Instance.new("TextLabel")
+	title.Name = "UltTitle"
+	title.AnchorPoint = Vector2.new(0.5, 0.5)
+	title.Position = UDim2.fromScale(0.5, 0.74)
+	title.Size = UDim2.fromScale(0.92, 0.16)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamBlack
+	title.TextScaled = true
+	title.TextColor3 = Color3.fromRGB(255, 255, 255)
+	title.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	title.TextStrokeTransparency = 1
+	title.TextTransparency = 1
+	title.Text = ""
+	title.Visible = false
+	title.ZIndex = 5
+	title.Parent = gui
+	local titleScale = Instance.new("UIScale")
+	titleScale.Parent = title
+	self.title = title
+
 	local function bar(name, anchorY)
 		local frame = Instance.new("Frame")
 		frame.Name = name
@@ -277,6 +366,7 @@ function Cutscene.new(playerGui, fx)
 		frame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 		frame.BorderSizePixel = 0
 		frame.Visible = false
+		frame.ZIndex = 8
 		frame.Parent = gui
 		return frame
 	end
@@ -285,6 +375,7 @@ function Cutscene.new(playerGui, fx)
 	self.gui = gui
 
 	local function setLetterbox(visible)
+		barsToken = barsToken + 1
 		self.top.Visible = visible
 		self.bottom.Visible = visible
 		if visible then
@@ -296,10 +387,116 @@ function Cutscene.new(playerGui, fx)
 		end
 	end
 
-	-- 어떤 경로로 끝나든 여기로 모인다: 카메라 Custom 복귀 + 레터박스 숨김 + FOV 복귀
+	-- 정상 종료: 띠가 부드럽게 접힌다(그 사이 새 컷씬이 시작되면 barsToken 이 달라져 건드리지 않는다)
+	local function foldLetterbox()
+		barsToken = barsToken + 1
+		local token = barsToken
+		local info = TweenInfo.new(CUT.ReturnBlend, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		TweenService:Create(self.top, info, { Size = UDim2.fromScale(1, 0) }):Play()
+		TweenService:Create(self.bottom, info, { Size = UDim2.fromScale(1, 0) }):Play()
+		task.delay(CUT.ReturnBlend + 0.05, function()
+			if barsToken == token then
+				pcall(function()
+					self.top.Visible = false
+					self.bottom.Visible = false
+				end)
+			end
+		end)
+	end
+
+	-- ③ 배경 어둡게: 컷씬 동안만 ColorCorrectionEffect 를 붙인다(멱등, endEffects 에서 반드시 제거)
+	local function setGrade(on, brightness)
+		if on then
+			if not grade then
+				local ok, effect = pcall(function()
+					local cc = Instance.new("ColorCorrectionEffect")
+					cc.Name = "SB_CutsceneGrade"
+					cc.Parent = Lighting
+					return cc
+				end)
+				grade = ok and effect or nil
+			end
+			if grade then
+				pcall(function()
+					grade.Brightness = brightness or CUT.DimBrightness
+					grade.Saturation = CUT.DimSaturation
+					grade.Contrast = CUT.DimContrast
+				end)
+			end
+		elseif grade then
+			pcall(function()
+				grade:Destroy()
+			end)
+			grade = nil
+		end
+	end
+
+	-- ④ 굵은 임팩트 타이포: 찍히듯 커졌다가 안착, 임팩트에서 흰색으로 터지고, TitleLife 뒤 사라진다
+	local function showTitle(text, color)
+		titleToken = titleToken + 1
+		local token = titleToken
+		title.Text = text
+		title.TextColor3 = color
+		title.Visible = true
+		title.TextTransparency = 1
+		title.TextStrokeTransparency = 1
+		titleScale.Scale = 1.8
+		TweenService:Create(titleScale, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		TweenService:Create(title, TweenInfo.new(0.1), { TextTransparency = 0, TextStrokeTransparency = 0 }):Play()
+		task.delay(CUT.TitleLife, function()
+			if titleToken == token then
+				TweenService:Create(title, TweenInfo.new(0.2), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+				task.delay(0.22, function()
+					if titleToken == token then
+						title.Visible = false
+					end
+				end)
+			end
+		end)
+	end
+
+	local function hideTitle()
+		titleToken = titleToken + 1
+		pcall(function()
+			title.Visible = false
+			title.TextTransparency = 1
+			title.TextStrokeTransparency = 1
+		end)
+	end
+
+	-- ⑤ 슬로모션 해제(멱등): 월드 VFX 시간 배율 1, 내 애니메이션 속도 1
+	local function setSlow(on)
+		if on == slowOn then
+			return
+		end
+		slowOn = on
+		if fx then
+			if fx.setTimeScale then
+				fx.setTimeScale(on and CUT.SlowScale or 1)
+			end
+			if fx.setAnimSpeed then
+				fx.setAnimSpeed(on and CUT.SlowScale or 1)
+			end
+		end
+	end
+
+	-- 카메라와 무관한 화면 효과를 전부 정리(어느 종료 경로든 먼저 부른다)
+	local function endEffects()
+		setSlow(false)
+		setGrade(false)
+		hideTitle()
+		pcall(function()
+			blackout.Visible = false
+			blackout.BackgroundTransparency = 1
+		end)
+	end
+
+	-- 어떤 경로로 끝나든 여기로 모인다: 카메라 Custom 복귀 + 레터박스 숨김 + FOV 복귀 + 화면 효과 정리
 	function self.restore()
 		self.restores = self.restores + 1
 		cameraRun = nil
+		returning = nil
+		endEffects()
 		pcall(function()
 			local camera = workspace.CurrentCamera
 			if camera then
@@ -312,6 +509,7 @@ function Cutscene.new(playerGui, fx)
 				end
 			end
 		end)
+		barsToken = barsToken + 1
 		pcall(function()
 			self.top.Visible = false
 			self.bottom.Visible = false
@@ -319,20 +517,59 @@ function Cutscene.new(playerGui, fx)
 	end
 
 	function self.isActive()
-		return cameraRun ~= nil
+		return cameraRun ~= nil or returning ~= nil
+	end
+
+	function self.isReturning()
+		return returning ~= nil
+	end
+
+	function self.gradeActive()
+		return grade ~= nil
 	end
 
 	function self.runCount()
 		return #runs
 	end
 
-	-- 사망/리스폰/서버 중단 신호: 진행 중인 컷씬을 전부 끊고 카메라를 돌려준다
+	-- 사망/리스폰/서버 중단 신호: 진행 중인 컷씬을 전부 끊고 카메라를 즉시 돌려준다
 	function self.abort()
 		runs = {}
 		self.restore()
 	end
 
-	local function finish(run)
+	-- 컷씬 종료 후 카메라가 돌아갈 추적 시점(기본 3인칭 카메라와 비슷한 뒤·위)
+	local function followCf()
+		local character = player and player.Character
+		local hrp = character and character:FindFirstChild("HumanoidRootPart")
+		if not hrp then
+			return nil
+		end
+		local ok, cf = pcall(function()
+			local head = hrp.Position + Vector3.new(0, 2, 0)
+			local back = -hrp.CFrame.LookVector
+			return CFrame.new(head + back * 11 + Vector3.new(0, 4, 0), head)
+		end)
+		return ok and cf or nil
+	end
+
+	-- ⑦ 정상 종료: 카메라는 Scriptable 로 둔 채 ReturnBlend 동안 추적 시점으로 보간한 뒤 restore() 한다
+	local function beginReturn(run)
+		cameraRun = nil
+		endEffects()
+		foldLetterbox()
+		local mine = { t = 0, from = run.lastCf, fromFov = run.lastFov or Config.Fx.BaseFov }
+		returning = mine
+		-- step 이 멈춘 경우에도 카메라가 갇히지 않게 하는 보험
+		task.delay(CUT.ReturnBlend + SAFETY_PAD, function()
+			if returning == mine then
+				self.restore()
+			end
+		end)
+	end
+
+	-- hard=true(타임아웃)이면 보간 없이 즉시 복원
+	local function finish(run, hard)
 		for i, other in ipairs(runs) do
 			if other == run then
 				table.remove(runs, i)
@@ -340,7 +577,11 @@ function Cutscene.new(playerGui, fx)
 			end
 		end
 		if run.camera and cameraRun == run then
-			self.restore()
+			if hard or not run.lastCf then
+				self.restore()
+			else
+				beginReturn(run)
+			end
 		end
 	end
 
@@ -351,8 +592,9 @@ function Cutscene.new(playerGui, fx)
 		if payload.abort then
 			-- 시전자가 컷씬 중 사망: 내가 그 컷씬을 보고 있었다면 즉시 복원
 			-- 시전자·그랩 상대 어느 쪽이 죽거나 나가도(서버는 항상 시전자 id 를 보냄) 같은 컷씬이면 복원
-			if cameraRun and (payload.casterId == cameraRun.casterId
-				or (payload.victimId ~= nil and payload.victimId == cameraRun.victimId)) then
+			local watching = cameraRun
+			if watching and (payload.casterId == watching.casterId
+				or (payload.victimId ~= nil and payload.victimId == watching.victimId)) then
 				self.abort()
 			end
 			return
@@ -380,6 +622,9 @@ function Cutscene.new(playerGui, fx)
 
 		local run = {
 			t = 0,
+			camT = 0,
+			zoom = 0,
+			fovKick = 0,
 			duration = duration,
 			impact = impact,
 			b1 = beats[1],
@@ -392,14 +637,26 @@ function Cutscene.new(playerGui, fx)
 			camera = involved,
 			holdUntil = 0,
 			lastCf = nil,
-			shots = SHOTS[kit.id],
+			lastFov = nil,
+			shots = SHOTS[kit.id] or DEFAULT_SHOTS,
 		}
 		local p = { b1 = run.b1, b2 = run.b2, impact = impact, duration = duration, range = ult.range }
-		local build = TIMELINES[kit.id]
-		if build then
-			build(run.events, p)
-		end
+		local build = TIMELINES[kit.id] or TIMELINES.default
+		build(run.events, p)
 		impactEvent(run.events, p, kit.id)
+		if involved then
+			-- ① 암전 컷 → 페이드 인, ④ 비트2 시작에 궁 이름 타이포, ③ 어둡게는 암전이 걷힐 때 본 밝기로
+			table.insert(run.events, { t = 0, fn = function(c)
+				c.blackout(true)
+			end })
+			table.insert(run.events, { t = CUT.BlackoutTime, fn = function(c)
+				c.blackout(false)
+				c.dim()
+			end })
+			table.insert(run.events, { t = run.b1, fn = function(c)
+				c.title(ult.name or kit.name, kit.color)
+			end })
+		end
 		table.sort(run.events, function(a, b)
 			return a.t < b.t
 		end)
@@ -421,21 +678,74 @@ function Cutscene.new(playerGui, fx)
 			end,
 			hold = function(seconds)
 				run.holdUntil = run.t + seconds
+				if involved then
+					run.fovKick = Config.Fx.FovPunch.ult
+				end
 			end,
 			sfx = function(name, position)
 				fx.sfx(name, position, fx.relevance(payload.casterId, payload.victimId, victimPos))
 			end,
-			}
+			-- 시전자·그랩 피격자 화면에서만 쓰는 문법 레이어
+			blackout = function(on)
+				if not involved then
+					return
+				end
+				if on then
+					blackout.Visible = true
+					blackout.BackgroundTransparency = 0
+				else
+					TweenService:Create(blackout, TweenInfo.new(0.1), { BackgroundTransparency = 1 }):Play()
+					task.delay(0.12, function()
+						if cameraRun == run then
+							blackout.Visible = false
+						end
+					end)
+				end
+			end,
+			dim = function()
+				if involved and cameraRun == run then
+					setGrade(true)
+				end
+			end,
+			gradeFlash = function()
+				if involved and cameraRun == run and grade then
+					setGrade(true, 0.45)
+					task.delay(0.08, function()
+						if cameraRun == run then
+							setGrade(true)
+						end
+					end)
+				end
+			end,
+			title = function(text, color)
+				if involved and cameraRun == run then
+					showTitle(text, color)
+				end
+			end,
+			titlePunch = function()
+				if involved and cameraRun == run and title.Visible then
+					title.TextColor3 = Color3.fromRGB(255, 255, 255)
+					titleScale.Scale = 1.3
+					TweenService:Create(titleScale, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+				end
+			end,
+			impactFrame = function()
+				if involved and fx.impactFrame then
+					fx.impactFrame()
+				end
+			end,
+		}
 		-- 관여하지 않은 쪽의 히트스톱은 막는다(남의 컷씬에 내 애니메이션이 멈추면 어색하다)
 		if not involved then
 			run.ctx.fx = setmetatable({ hitstop = function() end }, { __index = fx })
 		end
 
 		if involved then
-			-- 이미 다른 컷씬을 잡고 있었다면 그것부터 정리
+			-- 이미 다른 컷씬을 잡고 있었다면 그것부터 정리, 복귀 중이던 보간도 끊는다
 			if cameraRun then
-				finish(cameraRun)
+				finish(cameraRun, true)
 			end
+			returning = nil
 			cameraRun = run
 			pcall(function()
 				local camera = workspace.CurrentCamera
@@ -444,14 +754,18 @@ function Cutscene.new(playerGui, fx)
 				end
 			end)
 			setLetterbox(true)
+			-- ① 첫 프레임부터 검게: 이벤트(t=0)가 step 에서 처리되기 전에 엿보이지 않게 즉시 덮는다
+			blackout.Visible = true
+			blackout.BackgroundTransparency = 0
+			setGrade(true, -0.9)
 		end
 		table.insert(runs, run)
 		-- 시전 시작음(기 모으기): 시전자 위치에서
 		run.ctx.sfx("ultCharge", origin)
 
-		-- 안전장치 ③: 타임아웃. 어떤 이유로 step 이 멈춰도 카메라는 돌아온다
+		-- 안전장치 ③: 타임아웃. 어떤 이유로 step 이 멈춰도 카메라는 돌아온다(보간 없이 즉시)
 		task.delay(duration + SAFETY_PAD, function()
-			finish(run)
+			finish(run, true)
 		end)
 		return run
 	end
@@ -461,7 +775,7 @@ function Cutscene.new(playerGui, fx)
 		if not shots then
 			return nil
 		end
-		local t = run.t
+		local t = run.camT
 		local index, u
 		if t < run.b1 then
 			index, u = 1, t / run.b1
@@ -487,9 +801,45 @@ function Cutscene.new(playerGui, fx)
 
 	function self.step(dt)
 		clock = clock + dt
+
+		-- ⑦ 부드러운 카메라 복귀
+		if returning then
+			returning.t = returning.t + dt
+			local u = smooth(returning.t / CUT.ReturnBlend)
+			local target = followCf()
+			local camera = workspace.CurrentCamera
+			if camera and returning.from and target then
+				pcall(function()
+					local from = returning.from
+					local pos = from.Position:Lerp(target.Position, u)
+					local dir = from.LookVector:Lerp(target.LookVector, u)
+					camera.CFrame = CFrame.new(pos, pos + dir)
+					camera.FieldOfView = returning.fromFov + (Config.Fx.BaseFov - returning.fromFov) * u
+				end)
+			end
+			if returning.t >= CUT.ReturnBlend then
+				self.restore()
+			end
+		end
+
 		for i = #runs, 1, -1 do
 			local run = runs[i]
 			run.t = run.t + dt
+			-- ⑤ 임팩트 직전 슬로모션: 카메라(camT)·월드 VFX·내 애니메이션이 SlowScale 배로, FOV 는 좁아진다
+			local slowing = run.camera and cameraRun == run and run.t >= run.impact - CUT.SlowWindow and run.t < run.impact
+			if run.camera and cameraRun == run then
+				setSlow(slowing)
+				local rate = slowing and CUT.SlowScale or (run.camT < run.t and 2.0 or 1)
+				run.camT = math.min(run.t, run.camT + dt * rate)
+				if slowing then
+					run.zoom = CUT.SlowZoom * smooth((run.t - (run.impact - CUT.SlowWindow)) / CUT.SlowWindow)
+				else
+					run.zoom = run.zoom * math.max(0, 1 - dt * 9)
+				end
+				run.fovKick = run.fovKick * math.max(0, 1 - dt * 7)
+			else
+				run.camT = run.t
+			end
 			-- 월드 VFX 이벤트
 			while run.events[run.next] and run.events[run.next].t <= run.t do
 				local event = run.events[run.next]
@@ -510,7 +860,9 @@ function Cutscene.new(playerGui, fx)
 						if amp > 0 then
 							cf = cf * CFrame.new((math.random() - 0.5) * amp, (math.random() - 0.5) * amp, 0)
 						end
+						fov = fov - run.zoom + run.fovKick
 						run.lastCf = cf
+						run.lastFov = fov
 						pcall(function()
 							camera.CFrame = cf
 							camera.FieldOfView = fov

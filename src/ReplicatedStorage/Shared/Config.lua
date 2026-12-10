@@ -103,6 +103,20 @@ Config.Combat = {
 	-- 돌진 폭파 스킬이 폭발하기까지 이동 시간
 	BlastTravel = 0.30,
 	BlastLift = 4,
+	-- 벽 콤보(연출 전용): 외곽 담장 안쪽면에서 이 거리 안에서 맞으면 hit 페이로드에 wallPin=true.
+	-- 대미지·넉백·스턴은 그대로다(서버 판정 불변, 클라 카메라/균열 연출만 바뀐다).
+	WallPinRange = 6,
+	-- 기상 대시 창: 다운(4타 피니시·궁 적중) 시작 후 From~To 초 사이에 대시를 누르면
+	-- 남은 다운이 Recover 초로 줄고 DashPower*Power 로 굴러 나간다(무적 없음, 대시 쿨다운 소모).
+	WakeDash = { From = 0.15, To = 0.35, Recover = 0.2, Power = 0.6 },
+	-- 4타 적중 뒤 대상 HP 가 최대치의 이 비율 이하(KO 포함)면 피니셔 그랩 연출(grab=true). 판정 불변.
+	FinisherGrabHpRatio = 0.25,
+}
+
+-- 각성(버서크) 모드: 궁극기 임팩트 직후 Duration 초 동안 스킬바 4칸이 각성 이름/오라 색으로 바뀐다.
+-- 표시 전용이다(대미지·쿨다운 수치는 바꾸지 않는다). 사망·리셋 시 즉시 해제.
+Config.Awaken = {
+	Duration = 10,
 }
 
 -- 코인 ---------------------------------------------------------------
@@ -269,6 +283,48 @@ Config.Fx = {
 	-- 피격 플레어(캐릭터에 겹치는 후광) 크기 배율과 수명. 0.15초 안팎으로 짧게 사라진다.
 	HitFlareScale = { light = 1.3, heavy = 1.9, ult = 3.0 },
 	HitFlareLife = 0.15,
+
+	-- 임팩트 프레임: 4타 피니시 · 가드 브레이크 · 궁 임팩트에서 화면이 2프레임(0.066초) 흑백 대비 → 백색 섬광으로 번쩍인다.
+	-- 내가 관여한 타격만, 직전 발동 뒤 Cooldown 초 안에는 다시 터지지 않는다(1초에 1번 이하 = 광과민성 가이드의 초당 3회 미만).
+	ImpactFrameOn = true, -- 광과민성 배려: false 로 두면 임팩트 프레임(번쩍임)만 꺼지고 나머지 연출은 그대로
+	ImpactFrameHold = 0.066,
+	ImpactFrameCooldown = 1.0,
+	ImpactFrameSpokes = 10,
+	-- 방향성 카메라 펀치(스터드): 타격 방향으로 카메라가 밀렸다가 복귀한다(쉐이크와 별개, 히트스톱 중엔 유지)
+	CamPunch = { light = 0.22, heavy = 0.7, ult = 1.4 },
+	CamPunchDecay = 10,
+	-- 가드 적중 파란 충격파 / 가드 브레이크 8조각 큐브 파편
+	GuardShockLife = 0.34,
+	GuardCubeLife = 0.3,
+	BreakShards = 8,
+	BreakShardLife = 0.65,
+	BreakShardSpeed = 22,
+	-- 대시 잔상(몸통·머리 2파트 × GhostCount 장, GhostGap 간격, GhostLife 수명). 기상 대시는 연청색.
+	GhostCount = 3,
+	GhostGap = 0.06,
+	GhostLife = 0.15,
+	-- 다운슬램(4타/궁 적중 시 지면) 각진 파편 수와 같은 자리 재발동 간격 / 벽 균열 수명
+	SlamShards = 10,
+	SlamThrottle = 0.35,
+	WallCrackLife = 2.2,
+	-- 피니셔 그랩(4타 + 대상 HP 25% 이하): 카메라 푸시인(스터드)·기울기(도)·길이(초), 각진 파편 수
+	FinisherDuration = 1.2,
+	FinisherPush = 5,
+	FinisherTilt = 3,
+	FinisherShards = 8,
+	-- 궁 컷씬 문법(Cutscene.lua): 레터박스 높이 비율, 배경 어둡게(ColorCorrection), 임팩트 직전 슬로모션, 종료 후 카메라 복귀
+	Cut = {
+		Letterbox = 0.10,
+		DimBrightness = -0.22,
+		DimSaturation = -0.3,
+		DimContrast = 0.15,
+		BlackoutTime = 0.12, -- 진입 암전 컷
+		SlowScale = 0.3, -- 임팩트 직전 월드 VFX/카메라 진행 배율
+		SlowWindow = 0.34, -- 임팩트 직전 이 시간 동안 슬로모션
+		SlowZoom = 14, -- 슬로모션 중 FOV 를 이만큼 좁힌다(줌인)
+		ReturnBlend = 0.28, -- 컷씬 종료 후 카메라가 추적 시점으로 되돌아오는 시간
+		TitleLife = 1.3, -- 궁 이름 타이포가 화면에 머무는 시간 상한
+	},
 }
 
 -- V2: 효과음(SFX) ------------------------------------------------------------
