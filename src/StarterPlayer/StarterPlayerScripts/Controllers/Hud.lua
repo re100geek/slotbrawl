@@ -613,8 +613,40 @@ local function burst(refs, card, color)
 	end)
 end
 
+-- 당첨 팝인 별 폭죽: 희귀도가 높을수록 많이, 미식은 금색/흰색이 번갈아 튄다
+local RARITY_STARS = { common = 0, uncommon = 4, rare = 7, epic = 11, mythic = 18 }
+local function sparkle(refs, card, color, rarityId)
+	local count = RARITY_STARS[rarityId] or 0
+	local bx = card.button.Position.X.Offset
+	local by = card.button.Position.Y.Offset
+	for i = 1, count do
+		local star = Instance.new("Frame")
+		star.Name = "RollStar"
+		star.AnchorPoint = Vector2.new(0.5, 0.5)
+		star.Position = UDim2.fromOffset(bx, by)
+		star.Size = UDim2.fromOffset(8, 8)
+		star.Rotation = 45
+		star.BorderSizePixel = 0
+		star.BackgroundColor3 = (rarityId == "mythic" and i % 2 == 0) and Color3.fromRGB(255, 255, 255) or color
+		star.ZIndex = 30
+		star.Parent = refs.slotBar
+		local angle = (i / count) * math.pi * 2 + math.random() * 0.5
+		local reach = 34 + math.random() * 30
+		local info = TweenInfo.new(0.5 + math.random() * 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(star, info, {
+			Position = UDim2.fromOffset(bx + math.cos(angle) * reach, by + math.sin(angle) * reach * 0.7 - 6),
+			Size = UDim2.fromOffset(2, 2),
+			Rotation = 225,
+			BackgroundTransparency = 1,
+		}):Play()
+		task.delay(0.75, function()
+			star:Destroy()
+		end)
+	end
+end
+
 -- 카드 한 장이 "펑": 작게 시작 → 크게 튀어나옴 → 바운스로 안착(+ 기울기 흔들림, 흰 플래시, 충격 링)
-local function popCard(refs, card, color, token)
+local function popCard(refs, card, color, token, rarityId)
 	local big = Config.Fx.RollPopScale
 	card.scale.Scale = 0.55
 	card.button.Rotation = (card.index % 2 == 0) and -7 or 7
@@ -624,6 +656,7 @@ local function popCard(refs, card, color, token)
 		Scale = big,
 	}):Play()
 	burst(refs, card, color)
+	sparkle(refs, card, color, rarityId)
 	task.delay(0.09, function()
 		-- 재롤이 시작됐으면 이전 롤의 안착 트윈이 새 연출을 덮지 않게 한다
 		if token and refs.rollToken ~= token then
@@ -675,7 +708,7 @@ function Hud.playRoll(refs, payload)
 				card.synergy.Text = synergy.kind == "triple" and "x3" or "x2"
 				card.synergy.Visible = true
 			end
-			popCard(refs, card, KitTable.rarityColor(rarityId), token)
+			popCard(refs, card, KitTable.rarityColor(rarityId), token, rarityId)
 		end)
 	end
 end
@@ -698,6 +731,9 @@ function Hud.step(refs, dt)
 			if kit then
 				card.name.Text = kit.short
 				card.name.TextColor3 = KitTable.rarityColor(kit.rarity)
+				-- 도는 동안: 희귀도 바가 지나가는 키트 색으로 번쩍이고 카드가 좌우로 달달 떤다
+				card.rarityBar.BackgroundColor3 = KitTable.rarityColor(kit.rarity)
+				card.button.Rotation = (refs.spinIndex % 2 == 0) and 2.5 or -2.5
 			end
 		end
 	end

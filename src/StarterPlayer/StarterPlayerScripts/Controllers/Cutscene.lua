@@ -236,8 +236,17 @@ local function impactEvent(events, p, kitId)
 			orb(c.fx, c.frame.V + Vector3.new(0, 1, 0), 9, c.color, 0.5, true)
 		end
 		c.fx.dust(ground, 6)
+		-- 임팩트 연출: 흰 화면 플래시 + 반구 돔 + 핵 폭발 + 스파크 폭죽 + 효과음, 카메라는 본진동 뒤 여진이 한 번 더 온다
+		c.flash(Color3.fromRGB(255, 255, 255), 0.4)
+		c.fx.dome(ground + Vector3.new(0, 0.5, 0), c.color, 13, 0.55)
+		c.fx.flare(c.frame.V + Vector3.new(0, 1.5, 0), c.color, 9)
+		c.fx.sparks(c.frame.V + Vector3.new(0, 1.5, 0), c.color, 12)
+		c.sfx("ultImpact", c.frame.V)
 		c.fx.hitstop(Config.Fx.Hitstop.ult)
 		c.shake(Config.Fx.Shake.ult, Config.Fx.FovPunch.ult)
+		task.delay(0.22, function()
+			c.shake(Config.Fx.Shake.ult * 0.45, Config.Fx.FovPunch.ult * 0.3)
+		end)
 		c.hold(IMPACT_HOLD)
 	end })
 end
@@ -413,7 +422,10 @@ function Cutscene.new(playerGui, fx)
 			hold = function(seconds)
 				run.holdUntil = run.t + seconds
 			end,
-		}
+			sfx = function(name, position)
+				fx.sfx(name, position, fx.relevance(payload.casterId, payload.victimId, victimPos))
+			end,
+			}
 		-- 관여하지 않은 쪽의 히트스톱은 막는다(남의 컷씬에 내 애니메이션이 멈추면 어색하다)
 		if not involved then
 			run.ctx.fx = setmetatable({ hitstop = function() end }, { __index = fx })
@@ -434,6 +446,8 @@ function Cutscene.new(playerGui, fx)
 			setLetterbox(true)
 		end
 		table.insert(runs, run)
+		-- 시전 시작음(기 모으기): 시전자 위치에서
+		run.ctx.sfx("ultCharge", origin)
 
 		-- 안전장치 ③: 타임아웃. 어떤 이유로 step 이 멈춰도 카메라는 돌아온다
 		task.delay(duration + SAFETY_PAD, function()

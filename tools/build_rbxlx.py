@@ -21,9 +21,10 @@ SERVICE_DIRS = ("ReplicatedStorage", "ServerScriptService", "StarterPlayer")
 
 
 def find_rojo():
-    local = os.path.join(ROOT, "tools", "bin", "rojo")
-    if os.path.exists(local):
-        return local
+    for name in ("rojo", "rojo.exe"):
+        local = os.path.join(ROOT, "tools", "bin", name)
+        if os.path.exists(local):
+            return local
     from shutil import which
 
     found = which("rojo")

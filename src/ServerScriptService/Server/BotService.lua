@@ -144,6 +144,10 @@ function BotService.addBot()
 end
 
 function BotService.removeBot(actor)
+	-- 컷씬 도중 퇴장하면 상대 파트너와 양쪽 카메라를 즉시 푼다
+	if actor.cutsceneUntil and actor.cutsceneUntil > Roster.now() then
+		CombatService.releaseCutscene(actor)
+	end
 	if actor.bot and actor.bot.model then
 		actor.bot.model:Destroy()
 	end

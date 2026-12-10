@@ -13,6 +13,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local SoundService = game:GetService("SoundService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local KitTable = require(Shared:WaitForChild("KitTable"))
@@ -21,6 +22,7 @@ local Hud = require(script.Parent:WaitForChild("Hud"))
 local Fx = {}
 
 local DUST_CAP = Config.Fx.DustCap
+local RARITY_RANK = { common = 1, uncommon = 2, rare = 3, epic = 4, mythic = 5 }
 local SPARK_CAP = Config.Fx.SparkCap
 
 local function toVec(arr, fallback)
@@ -150,8 +152,8 @@ function Fx.new(refs)
 	folder.Name = "SB_Fx"
 	folder.Parent = workspace
 	local effects = {}
-	local counts = { debris = 0, dust = 0, spark = 0 }
-	local caps = { debris = Config.Fx.MaxDebrisParts, dust = DUST_CAP, spark = SPARK_CAP }
+	local counts = { debris = 0, dust = 0, spark = 0, flash = 0 }
+	local caps = { debris = Config.Fx.MaxDebrisParts, dust = DUST_CAP, spark = SPARK_CAP, flash = Config.Fx.FlashCap }
 
 	local function spawn(group, props, life, update)
 		if counts[group] >= caps[group] then
@@ -178,7 +180,7 @@ function Fx.new(refs)
 	self.spawn = spawn
 
 	function self.liveParts()
-		return counts.debris + counts.dust + counts.spark
+		return counts.debris + counts.dust + counts.spark + counts.flash
 	end
 
 	function self.dust(pos, count)
@@ -355,6 +357,184 @@ function Fx.new(refs)
 		self.sparks(pos, color, 3)
 	end
 
+
+	-- 효과음 -------------------------------------------------------------------
+	-- position 이 있으면 그 자리에서 거리 감쇠로, 없으면 내 화면(UI)에서 재생한다.
+	-- scale 은 relevance(0~1): 내가 관여한 타격은 1, 먼 타격은 작게/무음.
+	local voices = 0
+	self.stats.sfx = 0
+	function self.sfx(name, position, scale, pitch)
+		local cfg = Config.Sfx
+		local def = cfg and cfg.Sounds[name]
+		scale = scale or 1
+		if not def or scale < 0.05 or voices >= cfg.MaxVoices then
+			return nil
+		end
+		local anchor = nil
+		local ok, sound = pcall(function()
+			local s = Instance.new("Sound")
+			s.Name = "SB_" .. name
+			s.SoundId = def.id
+			s.Volume = def.volume * cfg.Master * math.clamp(scale, 0, 1)
+			s.PlaybackSpeed = (def.speed or 1) * (pitch or 1)
+			s.RollOffMode = Enum.RollOffMode.InverseTapered
+			s.RollOffMinDistance = cfg.RollOffMin
+			s.RollOffMaxDistance = cfg.RollOffMax
+			if position then
+				anchor = Instance.new("Part")
+				anchor.Name = "SB_SfxAnchor"
+				anchor.Anchored = true
+				anchor.CanCollide = false
+				anchor.CanQuery = false
+				anchor.CanTouch = false
+				anchor.Transparency = 1
+				anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+				anchor.CFrame = CFrame.new(position)
+				anchor.Parent = folder
+				s.Parent = anchor
+			else
+				s.Parent = SoundService
+			end
+			return s
+		end)
+		if not ok or not sound then
+			return nil
+		end
+		voices = voices + 1
+		self.stats.sfx = self.stats.sfx + 1
+		pcall(function()
+			sound:Play()
+		end)
+		local life = (def.maxLength or 2) / math.max(0.1, def.speed or 1) + 0.1
+		task.delay(life, function()
+			voices = voices - 1
+			pcall(function()
+				sound:Stop()
+				sound:Destroy()
+				if anchor then
+					anchor:Destroy()
+				end
+			end)
+		end)
+		return sound
+	end
+
+	-- 히트 스파크 코어: 흰 핵 + 색 후광이 확 커졌다 사라지고, 가는 네온 줄 3개가 사방으로 번쩍인다
+	function self.flare(pos, color, size)
+		size = size or 3
+		spawn("flash", {
+			Shape = Enum.PartType.Ball,
+			Material = Enum.Material.Neon,
+			Color = Color3.fromRGB(255, 255, 255),
+			Transparency = 0.05,
+			Size = Vector3.new(size * 0.4, size * 0.4, size * 0.4),
+			CFrame = CFrame.new(pos),
+		}, 0.12, function(part, t)
+			local d = size * (0.4 + 1.0 * t)
+			part.Size = Vector3.new(d, d, d)
+			part.Transparency = 0.05 + 0.95 * t * t
+		end)
+		spawn("flash", {
+			Shape = Enum.PartType.Ball,
+			Material = Enum.Material.Neon,
+			Color = color,
+			Transparency = 0.4,
+			Size = Vector3.new(size * 0.6, size * 0.6, size * 0.6),
+			CFrame = CFrame.new(pos),
+		}, 0.2, function(part, t)
+			local d = size * (0.6 + 1.0 * t)
+			part.Size = Vector3.new(d, d, d)
+			part.Transparency = 0.4 + 0.6 * t
+		end)
+		for _ = 1, 3 do
+			local orient = CFrame.new(pos) * CFrame.Angles(math.random() * 6.28, math.random() * 6.28, math.random() * 6.28)
+			local length = size * (1.8 + math.random())
+			spawn("flash", {
+				Material = Enum.Material.Neon,
+				Color = color,
+				Transparency = 0,
+				Size = Vector3.new(0.12, 0.12, length),
+				CFrame = orient,
+			}, 0.16, function(part, t)
+				part.Size = Vector3.new(0.12, 0.12, length * (1 + 0.5 * t))
+				part.Transparency = t
+				part.CFrame = orient
+			end)
+		end
+	end
+
+	-- 주먹/격투형 휘두름의 네온 트레일: 앞으로 길게 뻗은 굵은 색 띠 + 얇은 흰 심지(0.18초)
+	function self.punchTrail(pos, direction, color, finisher)
+		local length = finisher and 7.5 or 5
+		local mid = pos + direction * (length * 0.5 + 0.6)
+		local width = finisher and 0.9 or 0.55
+		spawn("flash", {
+			Material = Enum.Material.Neon,
+			Color = color,
+			Transparency = 0.15,
+			Size = Vector3.new(width, width, length),
+			CFrame = CFrame.new(mid, mid + direction),
+		}, 0.18, function(part, t)
+			local w = width * (1 - t * 0.85)
+			part.Size = Vector3.new(w, w, length * (1 - 0.25 * t))
+			part.Transparency = 0.15 + 0.85 * t
+		end)
+		spawn("flash", {
+			Material = Enum.Material.Neon,
+			Color = Color3.fromRGB(255, 255, 255),
+			Transparency = 0.05,
+			Size = Vector3.new(width * 0.3, width * 0.3, length * 0.9),
+			CFrame = CFrame.new(mid, mid + direction),
+		}, 0.12, function(part, t)
+			part.Transparency = 0.05 + 0.95 * t
+		end)
+	end
+
+	-- 퍼펙트 블록 파동: 방어자 가슴 높이에서 공격자 쪽 수직 링 2겹 + 지면 링 + 흰 코어가 터진다
+	function self.guardWave(pos, color, direction)
+		local facing = Vector3.new(direction.X, 0, direction.Z)
+		facing = facing.Magnitude > 0.01 and facing.Unit or Vector3.new(0, 0, 1)
+		local center = pos + facing * 1.6
+		for i = 1, 2 do
+			local reach = i == 1 and 11 or 6.5
+			local base = CFrame.new(center, center + facing) * CFrame.Angles(0, math.rad(90), 0)
+			spawn("flash", {
+				Shape = Enum.PartType.Cylinder,
+				Material = Enum.Material.Neon,
+				Color = i == 1 and color or Color3.fromRGB(255, 255, 255),
+				Transparency = 0.1,
+				Size = Vector3.new(0.3, 2, 2),
+				CFrame = base,
+			}, 0.34 + 0.12 * i, function(part, t)
+				local ease = 1 - (1 - t) * (1 - t)
+				local d = 2 + reach * ease
+				part.Size = Vector3.new(0.3 * (1 - t * 0.7), d, d)
+				part.Transparency = 0.1 + 0.9 * t * t
+				part.CFrame = base
+			end)
+		end
+		self.flare(center, color, 2.6)
+		self.ring(pos - Vector3.new(0, 2.8, 0), color, 8)
+	end
+
+	-- 궁극기 임팩트 돔: 반투명 네온 반구가 지면에서 부풀어 오른다
+	function self.dome(pos, color, radius, life)
+		life = life or 0.5
+		spawn("flash", {
+			Shape = Enum.PartType.Ball,
+			Material = Enum.Material.Neon,
+			Color = color,
+			Transparency = 0.62,
+			Size = Vector3.new(2, 2, 2),
+			CFrame = CFrame.new(pos),
+			}, life, function(part, t)
+			local ease = 1 - (1 - t) * (1 - t) * (1 - t)
+			local d = 2 + radius * 2 * ease
+			part.Size = Vector3.new(d, d, d)
+			part.Transparency = 0.62 + 0.38 * t
+		end)
+	end
+
 	-- 매 프레임 ----------------------------------------------------------------
 	function self.step(dt)
 		clock = clock + dt
@@ -452,6 +632,8 @@ function Fx.new(refs)
 			local weight = relevance(payload.attacker, payload.victim, position)
 			local ground = position - Vector3.new(0, 2.8, 0)
 			self.sparks(position, color, tier == "light" and 4 or 6)
+			self.flare(position, color, tier == "light" and 2.2 or (tier == "heavy" and 3.2 or 4.5))
+			self.sfx(tier == "light" and "hitLight" or "hitHeavy", position, weight, 0.92 + math.random() * 0.16)
 			if tier ~= "light" then
 				self.dust(ground, 5)
 			end
@@ -480,21 +662,28 @@ function Fx.new(refs)
 			if kit and kit.swingStyle == "slash" then
 				self.ribbon(position, direction, color, (payload.index or 1) % 2 == 0, payload.finisher)
 			else
-				-- 타격형: 주먹 끝 스파크
+				-- 타격형: 주먹 끝 스파크 + 네온 트레일
 				self.sparks(position + direction * 3, color, payload.finisher and 4 or 2)
+				self.punchTrail(position, direction, color, payload.finisher)
 			end
+			self.sfx("swing", position, relevance(payload.attacker or payload.id, nil, position), (payload.finisher and 0.8 or 1) + math.random() * 0.1)
 		elseif kind == "skill_cast" then
 			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
 			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
 			self.charge(position, color, payload.windup)
+			self.sfx("swing", position, relevance(payload.id, nil, position), 0.7)
 		elseif kind == "block" then
 			if payload.victim == localId or payload.attacker == localId then
 				self.say("BLOCKED", Hud.COLORS.cream, 0.5)
 			end
 			self.sparks(position, Color3.fromRGB(200, 220, 255), 3)
-		elseif kind == "perfect" then
-			self.sparks(position, Color3.fromRGB(120, 210, 255), 6)
-			self.ring(position - Vector3.new(0, 2.8, 0), Color3.fromRGB(120, 210, 255), 7)
+			self.flare(position, Color3.fromRGB(200, 220, 255), 2.4)
+			self.sfx("block", position, relevance(payload.attacker, payload.victim, position))
+			elseif kind == "perfect" then
+			local blue = Color3.fromRGB(120, 210, 255)
+			self.sparks(position, blue, 6)
+			self.guardWave(position, blue, toVec(payload.direction, Vector3.new(0, 0, 1)))
+			self.sfx("perfect", position, relevance(payload.attacker, payload.victim, position))
 			if payload.victim == localId then
 				self.flashColor(Color3.fromRGB(120, 220, 255), 0.28)
 				self.say("PERFECT BLOCK", Hud.COLORS.blue, 0.9)
@@ -508,8 +697,11 @@ function Fx.new(refs)
 				self.say("GUARD BREAK", Hud.COLORS.red, 0.8)
 			end
 			self.sparks(position, Color3.fromRGB(255, 160, 90), 5)
-		elseif kind == "dash" then
+			self.flare(position, Color3.fromRGB(255, 160, 90), 3.4)
+			self.sfx("guardBreak", position, relevance(nil, payload.victim, position))
+			elseif kind == "dash" then
 			self.dust(position - Vector3.new(0, 2.8, 0), 4)
+			self.sfx("dash", position, relevance(payload.id, nil, position))
 		elseif kind == "skill_fx" then
 			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
 			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
@@ -526,7 +718,9 @@ function Fx.new(refs)
 			self.ring(ground, color, payload.radius or 9)
 			self.crater(ground, 10, nil)
 			self.dust(ground, 6)
+			self.dome(ground + Vector3.new(0, 0.5, 0), color, (payload.radius or 9) * 0.8, 0.4)
 			local weight = relevance(nil, nil, position)
+			self.sfx("hitHeavy", position, weight, 0.75)
 			if weight > 0 then
 				self.shake(fx.Shake.heavy * weight, fx.FovPunch.heavy * weight)
 			end
@@ -550,12 +744,32 @@ function Fx.new(refs)
 			-- 마지막 슬롯이 멈춘 직후에 결과 문구를 띄운다
 			local settle = Config.Fx.RollFirstStop + (Config.SlotRoll.SlotCount - 1) * Config.Fx.RollStagger + 0.12
 			local token = refs.rollToken
+			-- 효과음: 회전 틱 → 슬롯이 하나씩 멈출 때마다 음이 올라가는 정지음 → 당첨 차임
+			self.sfx("slotSpin", nil, 1)
+			for i = 1, Config.SlotRoll.SlotCount do
+				task.delay(Config.Fx.RollFirstStop + (i - 1) * Config.Fx.RollStagger, function()
+					if refs.rollToken == token then
+						self.sfx("slotStop", nil, 1, 0.9 + 0.12 * i)
+					end
+				end)
+			end
 			task.delay(settle, function()
 				-- 그 사이 새 롤이 시작됐으면 이전 롤의 배너·플래시는 버린다
 				if refs.rollToken ~= token then
 					return
 				end
 				local synergy = payload.synergy or {}
+				local best = 0
+				for _, rarityId in ipairs(payload.rarities or {}) do
+					best = math.max(best, RARITY_RANK[rarityId] or 0)
+				end
+				if synergy.kind == "triple" or payload.mythic then
+					self.sfx("jackpot", nil, 1)
+				elseif best >= RARITY_RANK.epic then
+					self.sfx("winChime", nil, 1, 1.0)
+				elseif best >= RARITY_RANK.rare then
+					self.sfx("winChime", nil, 0.6, 0.85)
+				end
 				if synergy.kind == "triple" then
 					Hud.banner(refs, "x3 JACKPOT!", 1.6, Hud.COLORS.gold)
 					self.flashColor(Color3.fromRGB(255, 226, 128), 0.4)
