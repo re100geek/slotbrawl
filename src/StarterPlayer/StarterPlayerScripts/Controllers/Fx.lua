@@ -203,6 +203,69 @@ function Fx.new(refs)
 		end
 	end
 
+	-- 데미지 숫자: TSB 처럼 맞은 자리에 떠오르는 숫자(연출 전용, 판정 무관) --------
+	local damageFolder = Instance.new("Folder")
+	damageFolder.Name = "SB_Damage"
+	damageFolder.Parent = workspace
+	local damageLive = 0
+
+	function self.damageNumber(pos, amount, mine, tier)
+		if not amount or amount <= 0 or damageLive >= 14 then
+			return
+		end
+		damageLive = damageLive + 1
+		local anchor = Instance.new("Part")
+		anchor.Name = "DmgAnchor"
+		anchor.Anchored = true
+		anchor.CanCollide = false
+		anchor.CanQuery = false
+		anchor.Transparency = 1
+		anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+		anchor.CFrame = CFrame.new(pos + Vector3.new((math.random() - 0.5) * 2.4, 1.6, (math.random() - 0.5) * 2.4))
+		anchor.Parent = damageFolder
+
+		local billboard = Instance.new("BillboardGui")
+		billboard.Name = "Dmg"
+		billboard.Size = UDim2.fromOffset(130, 46)
+		billboard.AlwaysOnTop = true
+		billboard.Parent = anchor
+
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.FredokaOne
+		label.TextScaled = true
+		label.TextStrokeTransparency = 0.25
+		label.Text = tostring(math.floor((amount or 0) + 0.5))
+		if mine then
+			label.TextColor3 = tier == "light" and Color3.fromRGB(255, 246, 200) or Color3.fromRGB(255, 214, 96)
+		elseif tier == "ult" or tier == "heavy" then
+			label.TextColor3 = Color3.fromRGB(255, 96, 96)
+		else
+			label.TextColor3 = Color3.fromRGB(255, 255, 255)
+		end
+		label.Parent = billboard
+
+		pcall(function()
+			local size = (tier == "ult") and 58 or ((tier == "heavy") and 50 or 42)
+			billboard.StudsOffset = Vector3.new(0, 0.2, 0)
+			billboard.Size = UDim2.fromOffset(80, size)
+			TweenService:Create(billboard, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				StudsOffset = Vector3.new(0, 2.6, 0),
+			}):Play()
+			TweenService:Create(label, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				TextTransparency = 1,
+				TextStrokeTransparency = 1,
+			}):Play()
+		end)
+		task.delay(0.6, function()
+			pcall(function()
+				anchor:Destroy()
+			end)
+			damageLive = damageLive - 1
+		end)
+	end
+
 	function self.sparks(pos, color, count)
 		local life = Config.Fx.SparkLife
 		for i = 1, count do
@@ -648,6 +711,12 @@ function Fx.new(refs)
 			end
 			if payload.attacker == localId or payload.victim == localId then
 				self.hitstop(fx.Hitstop[tier])
+			end
+			-- 맞은 자리에 숫자를 띄운다(내 타격=금색, 내가 맞으면 흰색/강타=빨강)
+			local mine = payload.attacker == localId
+			self.damageNumber(position, payload.amount, mine, tier)
+			if mine then
+				Hud.registerHit(refs, 1)
 			end
 			if payload.victim == localId then
 				self.flashColor(Color3.fromRGB(255, 90, 70), tier == "light" and 0.14 or 0.3)

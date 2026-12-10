@@ -1,12 +1,12 @@
 --[[
-	SLOTBRAWL · V2 HUD 레이아웃/연출 검사 (헤드리스)
+	SLOTBRAWL · V3 HUD 레이아웃/연출 검사 (헤드리스)
 
-	Hud.build 를 실제로 실행해 화면 좌표를 계산하고 3개 화면 크기에서
-	  1) 상단 3패널·슬롯 바·전투 버튼 8개가 화면 안인지
+	Hud.build 를 실제로 실행해 화면 좌표를 계산하고 5개 화면 크기에서
+	  1) 상단바(≡·채팅) 인셋 아래, 화면 안(위/아래/좌우)에 있는지
 	  2) 서로 겹치지 않는지, 터치 44px 이상인지
-	  3) 슬롯 프레임 색(흰/파/금)과 상단 중앙 배치가 지켜지는지
-	  4) 상태 갱신 문구와 롤 연출(왼쪽부터 순차 정지)이 맞는지
-	를 확인한다.
+	  3) 터치 기기에서 우하단 점프 버튼 자리(140x140)를 침범하지 않는지
+	  4) 슬롯 프레임 색(흰/파/금)·키캡·쿨다운 바늘·궁 게이지·콤보가 동작하는지
+	를 확인한다. 실기기에서 버튼이 잘리던 회귀를 막는 것이 목적이다.
 ]]
 
 local G = _G
@@ -40,56 +40,89 @@ registerModule("KitTable", "src/ReplicatedStorage/Shared/KitTable.lua", SharedFo
 local Controllers = Instance.new("Folder", SS)
 Controllers.Name = "ClientControllers"
 registerModule("Hud", "src/StarterPlayer/StarterPlayerScripts/Controllers/Hud.lua", Controllers)
+registerModule("Input", "src/StarterPlayer/StarterPlayerScripts/Controllers/Input.lua", Controllers)
 
 local Config = require(SharedFolder.Config)
 local KitTable = require(SharedFolder.KitTable)
 local Hud = require(Controllers.Hud)
+local InputModule = require(Controllers.Input)
 
+local baseInset = G.GUI_INSET
 local player = G.ADD_PLAYER("UIViewer", 2001)
 local gui = Hud.build(player.PlayerGui)
 check("U1 HUD 생성", gui ~= nil and gui.root ~= nil and #gui.slotCards == 3)
+check("U1b 상단바 인셋 안쪽에 그린다(IgnoreGuiInset=false)", gui.gui.IgnoreGuiInset == false)
 
 local function rectOf(inst)
 	return inst and G.UI_RECT(inst) or nil
 end
 
 local function inside(r, vp)
-	return r and r.x >= -0.5 and r.y >= -0.5 and r.x + r.w <= vp.w + 0.5 and r.y + r.h <= vp.h + 0.5
+	return r and r.x >= vp.x - 0.5 and r.y >= vp.y - 0.5
+		and r.x + r.w <= vp.x + vp.w + 0.5 and r.y + r.h <= vp.y + vp.h + 0.5
 end
 
-local PANELS = { "statusPanel", "rollTimer", "koChip", "slotBar", "banner", "centerInfo" }
+local function overlap(a, b)
+	if not a or not b then
+		return false
+	end
+	return a.x < b.x + b.w - 0.5 and b.x < a.x + a.w - 0.5 and a.y < b.y + b.h - 0.5 and b.y < a.y + a.h - 0.5
+end
+
+local PANELS = { "statusPanel", "rollTimer", "koChip", "slotBar", "banner", "centerInfo", "comboBox" }
 local BUTTONS = { "attackButton", "skillButton", "ultButton", "guardButton", "dashButton" }
+-- 실제 실기기 회귀가 났던 조합: 모바일 세로/가로, 작은 폰, PC 720p/1080p
 local viewports = {
-	{ name = "390x844 세로", w = 390, h = 844 },
-	{ name = "844x390 가로", w = 844, h = 390 },
-	{ name = "360x640 작은 폰", w = 360, h = 640 },
+	{ name = "390x844 모바일 세로", w = 390, h = 844, inset = 44, touch = true },
+	{ name = "844x390 모바일 가로", w = 844, h = 390, inset = 44, touch = true },
+	{ name = "360x640 작은 폰", w = 360, h = 640, inset = 44, touch = true },
+	{ name = "1280x720 PC", w = 1280, h = 720, inset = 36, touch = false },
+	{ name = "1920x1080 PC", w = 1920, h = 1080, inset = 36, touch = false },
 }
 
-for _, vp in ipairs(viewports) do
-	G.SET_VIEWPORT(vp.w, vp.h)
-	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h))
-	local label = vp.name
-
-	-- 모든 요소를 한 목록으로: 패널 4 + 버튼 5 + 슬롯 카드 3
+local function collect(vp)
 	local items = {}
 	for _, key in ipairs(PANELS) do
 		items[#items + 1] = { name = key, rect = rectOf(gui[key]), panel = true }
 	end
 	for _, key in ipairs(BUTTONS) do
-		items[#items + 1] = { name = key, rect = rectOf(gui[key]) }
+		items[#items + 1] = { name = key, rect = rectOf(gui[key].button), button = gui[key] }
 	end
 	for i, card in ipairs(gui.slotCards) do
-		items[#items + 1] = { name = "slot" .. i, rect = rectOf(card.button), card = true }
+		items[#items + 1] = { name = "slot" .. i, rect = rectOf(card.button), card = card }
 	end
+	return items
+end
+
+for _, vp in ipairs(viewports) do
+	G.GUI_INSET = vp.inset
+	G.SET_VIEWPORT(vp.w, vp.h)
+	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), vp.touch)
+	local label = vp.name
+	local items = collect(vp)
+	local viewRect = { x = 0, y = vp.inset, w = vp.w, h = vp.h - vp.inset }
+
+	check(string.format("U2 [%s] 패널 7·슬롯 3·버튼 5(15개) 모두 생성", label), #items == 15,
+		string.format("%d개", #items))
 
 	local allInside, insideDetail = true, ""
 	for _, item in ipairs(items) do
-		if not inside(item.rect, vp) then
+		if not inside(item.rect, viewRect) then
 			allInside = false
-			insideDetail = string.format("%s %s", item.name, item.rect and string.format("%.0f,%.0f %.0fx%.0f", item.rect.x, item.rect.y, item.rect.w, item.rect.h) or "없음")
+			insideDetail = string.format("%s %s", item.name,
+				item.rect and string.format("%.0f,%.0f %.0fx%.0f", item.rect.x, item.rect.y, item.rect.w, item.rect.h) or "없음")
 		end
 	end
-	check(string.format("U2 [%s] 패널 6·슬롯 3·버튼 5(14개)가 화면 안", label), allInside and #items == 14, insideDetail)
+	check(string.format("U2b [%s] 화면(상단바 인셋 포함) 밖으로 나간 요소 0", label), allInside, insideDetail)
+
+	local belowTopbar, topbarDetail = true, ""
+	for _, item in ipairs(items) do
+		if item.rect and item.rect.y < vp.inset - 0.5 then
+			belowTopbar = false
+			topbarDetail = string.format("%s y=%.1f < inset %d", item.name, item.rect.y, vp.inset)
+		end
+	end
+	check(string.format("U2c [%s] 모든 요소가 로블록스 상단바(≡·채팅) 아래", label), belowTopbar, topbarDetail)
 
 	local minOk, minDetail = true, ""
 	for _, item in ipairs(items) do
@@ -98,59 +131,102 @@ for _, vp in ipairs(viewports) do
 			minDetail = string.format("%s %.0fx%.0f", item.name, item.rect.w, item.rect.h)
 		end
 	end
-	check(string.format("U3 [%s] 터치 대상 44px 이상(슬롯·버튼 8개)", label), minOk, minDetail)
+	check(string.format("U3 [%s] 터치 대상(슬롯·버튼 8개) 44px 이상", label), minOk, minDetail)
 
-	local overlap = nil
+	local hit = nil
 	for i = 1, #items do
 		for j = i + 1, #items do
 			local a, b = items[i], items[j]
-			-- 슬롯 카드는 slotBar 안에 있는 것이 정상
 			local nested = (a.card and b.name == "slotBar") or (b.card and a.name == "slotBar")
-			if a.rect and b.rect and not nested and G.UI_OVERLAP(a.rect, b.rect) then
-				overlap = a.name .. " x " .. b.name
+			if not nested and overlap(a.rect, b.rect) then
+				hit = a.name .. " x " .. b.name
 			end
 		end
 	end
-	check(string.format("U4 [%s] 어떤 요소도 서로 겹치지 않음", label), overlap == nil, overlap)
+	check(string.format("U4 [%s] 어떤 요소도 서로 겹치지 않음", label), hit == nil, hit)
 
-	-- 슬롯 바: 화면 상단 중앙
+	-- 카드는 slotBar 안에 완전히 들어간다
 	local bar = rectOf(gui.slotBar)
-	local centerX = bar.x + bar.w / 2
-	check(string.format("U5 [%s] 슬롯 UI가 화면 상단 중앙(가로 중앙 ±2px, 상단 1/4 이내)", label),
-		math.abs(centerX - vp.w / 2) <= 2 and bar.y <= vp.h * 0.25 and bar.y >= 0, string.format("cx=%.1f y=%.1f", centerX, bar.y))
+	local cardInside = true
+	for _, card in ipairs(gui.slotCards) do
+		local r = rectOf(card.button)
+		if not (r.x >= bar.x - 0.5 and r.x + r.w <= bar.x + bar.w + 0.5 and r.y >= bar.y - 0.5 and r.y + r.h <= bar.y + bar.h + 0.5) then
+			cardInside = false
+		end
+	end
+	check(string.format("U4b [%s] 슬롯 카드 3장이 슬롯 바 안에 들어감", label), cardInside)
 
-	-- 슬롯 카드 순서: 왼쪽부터 1·2·3
+	-- 슬롯 바: 가로 중앙, 상단 1/4 이내
+	local centerX = bar.x + bar.w / 2
+	check(string.format("U5 [%s] 슬롯 UI가 화면 가로 중앙(±2px) · 상단 30%% 이내", label),
+		math.abs(centerX - vp.w / 2) <= 2 and bar.y <= vp.inset + (vp.h - vp.inset) * 0.3 and bar.y >= vp.inset,
+		string.format("cx=%.1f y=%.1f", centerX, bar.y))
+
 	local r1, r2, r3 = rectOf(gui.slotCards[1].button), rectOf(gui.slotCards[2].button), rectOf(gui.slotCards[3].button)
 	check(string.format("U6 [%s] 슬롯 카드 1·2·3이 왼쪽→오른쪽 순서", label), r1.x < r2.x and r2.x < r3.x)
 
-	-- 상단 한 줄: 같은 y에 상태·타이머·KO
 	local s, t, k = rectOf(gui.statusPanel), rectOf(gui.rollTimer), rectOf(gui.koChip)
 	check(string.format("U7 [%s] 상단 3패널 가로 한 줄(상태 | 타이머 | KO)", label),
-		s.x + s.w <= t.x and t.x + t.w <= k.x and math.abs(s.y - t.y) <= 10 and math.abs(t.y - k.y) <= 10)
+		s.x + s.w <= t.x + 0.5 and t.x + t.w <= k.x + 0.5 and math.abs(s.y - t.y) <= 10 and math.abs(t.y - k.y) <= 10,
+		string.format("status %.0f..%.0f timer %.0f..%.0f ko %.0f..%.0f", s.x, s.x + s.w, t.x, t.x + t.w, k.x, k.x + k.w))
+
+	-- banner / centerInfo / comboBox 세로로 분리
+	local b, c, co = rectOf(gui.banner), rectOf(gui.centerInfo), rectOf(gui.comboBox)
+	check(string.format("U7b [%s] banner·centerInfo·combo 세로 분리(겹침 0)", label),
+		not overlap(b, c) and not overlap(b, co) and not overlap(c, co) and not overlap(b, bar) and not overlap(co, bar)
+			and b.y < c.y and c.y < co.y,
+		string.format("banner %.0f..%.0f center %.0f..%.0f combo %.0f..%.0f", b.y, b.y + b.h, c.y, c.y + c.h, co.y, co.y + co.h))
+
+	check(string.format("U7c [%s] 타이머 폭 74 이상 · 글자 16 이하(말줄임 여유)", label),
+		t.w >= 74 and gui.rollLabel.TextSize <= 16)
+
+	-- 터치 기기: 우하단 점프 버튼 자리 회피
+	if vp.touch then
+		local jump = { x = vp.w - 140, y = vp.h - 140, w = 140, h = 140 }
+		local invaded = nil
+		for _, item in ipairs(items) do
+			if not item.panel and overlap(item.rect, jump) then
+				invaded = item.name
+			end
+		end
+		check(string.format("U7e [%s] 로블록스 점프 버튼 자리(우하단 140x140) 침범 0", label), invaded == nil, invaded)
+	end
 end
 
--- banner / centerInfo 가 어느 화면에서도 서로 겹치지 않고 슬롯 바와도 분리(회귀: 844x390 에서 92% 겹침)
-for _, vp in ipairs(viewports) do
-	G.SET_VIEWPORT(vp.w, vp.h)
-	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h))
-	local b, c, bar = rectOf(gui.banner), rectOf(gui.centerInfo), rectOf(gui.slotBar)
-	check(string.format("U7b [%s] banner·centerInfo·slotBar 세로로 분리(겹침 0)", vp.name),
-		not G.UI_OVERLAP(b, c) and not G.UI_OVERLAP(b, bar) and not G.UI_OVERLAP(c, bar) and b.y < c.y,
-		string.format("banner y=%.0f..%.0f center y=%.0f..%.0f", b.y, b.y + b.h, c.y, c.y + c.h))
-	local roll, guard = gui.rollTimer, gui.guardButton
-	local rr = rectOf(roll)
-	check(string.format("U7c [%s] rollTimer 폭 100 이상 · 글자 15 이하(말줄임 여유)", vp.name),
-		rr.w >= 100 and gui.rollLabel.TextSize <= 15 and guard.TextSize <= 15)
-end
+G.GUI_INSET = baseInset
+G.SET_VIEWPORT(1280, 720)
+Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+check("U7d 레이아웃 모드: 1280x720 = desktop", gui.layoutName == "desktop", gui.layoutName)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
+check("U7f 레이아웃 모드: 390x844 = portrait · 844x390 = compact",
+	gui.layoutName == "portrait" and (function()
+		Hud.applyLayout(gui, Vector2.new(844, 390), true)
+		return gui.layoutName == "compact"
+	end)())
 
--- 슬롯 카드는 중앙 기준(AnchorPoint 0.5/0.5): 팝인 스케일과 RollBurst 의 중심이 일치
+-- 카드는 중앙 기준(AnchorPoint 0.5/0.5)이라 팝인 스케일과 RollBurst 중심이 같다
 local anchorOk = true
 for _, card in ipairs(gui.slotCards) do
 	if card.button.AnchorPoint.X ~= 0.5 or card.button.AnchorPoint.Y ~= 0.5 then
 		anchorOk = false
 	end
 end
-check("U7d 슬롯 카드 AnchorPoint = (0.5, 0.5)", anchorOk)
+check("U7g 슬롯 카드 AnchorPoint = (0.5, 0.5)", anchorOk)
+
+-- 키캡 배지 -------------------------------------------------------------
+local capsOk = true
+local capDetail = ""
+for _, key in ipairs(BUTTONS) do
+	local cap = gui[key].keycap
+	local label = cap and cap:FindFirstChild("KeyText")
+	if not cap or not label or label.Text ~= Hud.KEYCAPS[key] then
+		capsOk = false
+		capDetail = key
+	end
+end
+check("U33 액션 버튼 5개에 키캡 배지(LMB/E/R/F/Q)", capsOk, capDetail)
+local slotCaps = gui.slotCards[1].keycap:FindFirstChild("KeyText")
+check("U33b 슬롯 카드에 1/2/3 키캡", slotCaps ~= nil and slotCaps.Text == "1", slotCaps and slotCaps.Text)
 
 -- 슬롯 프레임 색 ---------------------------------------------------------
 local function colorEq(a, b)
@@ -164,7 +240,6 @@ check("U8 슬롯 프레임 색: 흰색 / 파란색 / 금빛 노랑",
 		and white.R > 0.9 and white.G > 0.9 and white.B > 0.9
 		and blue.B > 0.9 and blue.R < 0.4
 		and gold.R > 0.95 and gold.G > 0.7 and gold.B < 0.3)
--- 금빛 스트로크는 UIGradient 에 곱해지므로 바탕은 흰색이어야 주황으로 죽지 않는다
 local goldStroke = gui.slotCards[3].frameStroke
 local goldGradient = goldStroke:FindFirstChildOfClass("UIGradient")
 check("U8b 금빛 프레임: UIGradient 가 있으면 스트로크 바탕은 흰색(이중 승산 방지)",
@@ -173,7 +248,7 @@ check("U9 세 프레임 색이 서로 확연히 다름", not colorEq(white, blue
 
 -- 갱신 -------------------------------------------------------------------
 G.SET_VIEWPORT(390, 844)
-Hud.applyLayout(gui, Vector2.new(390, 844))
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
 local state = {
 	mode = "ffa",
 	rollIn = 24.2,
@@ -190,30 +265,37 @@ local okUpdate = pcall(function()
 end)
 check("U10 HUD 갱신 예외 없음", okUpdate)
 check("U11 롤 타이머 문구 ROLL 0:25", gui.rollLabel.Text == "ROLL 0:25", gui.rollLabel.Text)
-check("U12 KO·스트릭 문구", gui.koLabel.Text == "KO 3 · 🔥2", gui.koLabel.Text)
+check("U12 KO·스트릭 문구", gui.koLabel.Text == "KO 3 · 2", gui.koLabel.Text)
 check("U13 HP 바 64% · 문구", math.abs(gui.hpFill.Size.X.Scale - 0.64) < 0.001 and gui.hpText.Text == "HP 64",
 	tostring(gui.hpFill.Size.X.Scale))
 check("U14 궁 바 40% · ULT 40%", math.abs(gui.ultFill.Size.X.Scale - 0.4) < 0.001 and gui.ultText.Text == "ULT 40%", gui.ultText.Text)
+check("U14b ULT 버튼 게이지가 40% 차오름", math.abs(gui.ultButton.charge.Size.Y.Scale - 0.4) < 0.001,
+	tostring(gui.ultButton.charge.Size.Y.Scale))
 check("U15 슬롯 카드에 키트 이름 표시", gui.slotCards[1].name.Text == "ELASTIC" and gui.slotCards[2].name.Text == "NITRO"
 	and gui.slotCards[3].kitId == "infinite_void")
 check("U16 키트 희귀도 색은 카드 안쪽 막대(프레임 색과 분리)",
 	colorEq(gui.slotCards[3].rarityBar.BackgroundColor3, KitTable.rarityColor("mythic"))
 		and colorEq(gui.slotCards[3].frameColor, gold))
+check("U16b 카드에 희귀도 확률 표기(%)", gui.slotCards[1].odds.Text == "44%" and gui.slotCards[3].odds.Text == "3%",
+	gui.slotCards[1].odds.Text .. " / " .. gui.slotCards[3].odds.Text)
 check("U17 활성 슬롯 표시(2번) · 스킬 쿨다운 4.2 → 5 표시",
 	gui.slotCards[2].active == true and gui.slotCards[1].active == false and gui.slotCards[2].cdText.Text == "5"
 		and gui.slotCards[1].cdText.Text == "")
-check("U18 활성 스킬 쿨다운이 SKILL 버튼에 표시", string.find(gui.skillButton.Text, "5") ~= nil, gui.skillButton.Text)
-check("U19 궁 100 미만이면 ULT 버튼 대기 문구", gui.ultButton.Text == "ULT", gui.ultButton.Text)
+check("U18 활성 스킬 쿨다운이 SKILL 버튼에 표시(베일+바늘)",
+	string.find(gui.skillButton.cdText.Text, "4") ~= nil and gui.skillButton.needle.Visible == true
+		and gui.skillButton.veil.Size.Y.Scale > 0.2, gui.skillButton.cdText.Text)
+check("U19 궁 100 미만이면 ULT 버튼 대기 문구", gui.ultButton.label.Text == "ULT", gui.ultButton.label.Text)
 
 state.me.ultGauge = 100
 Hud.update(gui, state)
-check("U20 궁 100 → ULT! 강조 + ULT READY", gui.ultButton.Text == "ULT!" and gui.ultText.Text == "ULT READY")
+check("U20 궁 100 → ULT! 강조 + ULT READY", gui.ultButton.label.Text == "ULT!" and gui.ultText.Text == "ULT READY")
 
 state.me.synergy = { kind = "pair", kitId = "elastic_brawler" }
 state.me.slots = { "elastic_brawler", "elastic_brawler", "nitro_striker" }
 Hud.update(gui, state)
-check("U21 페어 시너지: 같은 키트 카드 2장에 x2", gui.slotCards[1].synergy.Text == "x2" and gui.slotCards[2].synergy.Text == "x2"
-	and gui.slotCards[3].synergy.Visible == false)
+check("U21 페어 시너지: 같은 키트 카드 2장에 x2 배지",
+	gui.slotCards[1].synergy.Text == "x2" and gui.slotCards[2].synergy.Text == "x2"
+		and gui.slotCards[1].synergyPill.Visible == true and gui.slotCards[3].synergyPill.Visible == false)
 
 state.rollIn = 3.2
 Hud.update(gui, state)
@@ -224,9 +306,17 @@ state.me.respawnIn = 1.5
 Hud.update(gui, state)
 check("U23 사망 시 RESPAWN 카운트다운 문구", string.find(gui.centerInfo.Text, "RESPAWN 1.5") ~= nil, gui.centerInfo.Text)
 
--- 롤 연출: 왼쪽부터 순차 정지 ------------------------------------------------
+-- 콤보 카운터 -------------------------------------------------------------
 state.me.alive = true
 Hud.update(gui, state)
+Hud.registerHit(gui)
+Hud.registerHit(gui)
+check("U34 타격 2회 → COMBO x2 표시", gui.comboBox.Text == "COMBO x2", gui.comboBox.Text)
+GAME.step(1.4)
+Hud.update(gui, state)
+check("U34b 1.2초 지나면 콤보 초기화", gui.comboBox.Text == "", gui.comboBox.Text)
+
+-- 롤 연출: 왼쪽부터 순차 정지 ------------------------------------------------
 local payload = {
 	slots = { "thunder_flash", "saw_fiend", "infinite_void" },
 	rarities = { "rare", "epic", "mythic" },
@@ -238,11 +328,9 @@ check("U24 롤 시작: 세 카드 모두 스핀 중", allSpinning == true)
 
 local first, gap = Config.Fx.RollFirstStop, Config.Fx.RollStagger
 GAME.step(first + 0.01)
-local s1 = gui.slotCards[1].spinning
-local s2 = gui.slotCards[2].spinning
-local s3 = gui.slotCards[3].spinning
-check("U25 첫 정지: 왼쪽(1번)만 멈추고 2·3번은 계속 돈다", s1 == false and s2 == true and s3 == true
-	and gui.slotCards[1].kitId == "thunder_flash")
+check("U25 첫 정지: 왼쪽(1번)만 멈추고 2·3번은 계속 돈다",
+	gui.slotCards[1].spinning == false and gui.slotCards[2].spinning == true and gui.slotCards[3].spinning == true
+		and gui.slotCards[1].kitId == "thunder_flash")
 GAME.step(gap)
 check("U26 두 번째 정지: 2번 멈춤, 3번은 아직", gui.slotCards[2].spinning == false and gui.slotCards[3].spinning == true
 	and gui.slotCards[2].kitId == "saw_fiend")
@@ -259,7 +347,6 @@ end
 check("U28 펑 연출 종료 후 스케일 1·회전 0으로 안착(찌그러짐 없음)", scaleOk)
 check("U29 펀치 스케일이 1보다 크게 설정됨(손맛)", Config.Fx.RollPopScale > 1.1 and Config.Fx.RollStagger >= 0.15)
 
--- 연출 도중 새 롤이 오면 이전 연출 무시
 Hud.playRoll(gui, payload)
 GAME.step(first + 0.01)
 Hud.playRoll(gui, { slots = { "elastic_brawler", "elastic_brawler", "elastic_brawler" }, rarities = { "common", "common", "common" }, synergy = { kind = "triple", kitId = "elastic_brawler" } })
@@ -268,7 +355,6 @@ check("U30 롤 도중 재롤 시 이전 연출 취소 · 최종 값만 반영 ·
 	gui.slotCards[1].kitId == "elastic_brawler" and gui.slotCards[3].kitId == "elastic_brawler"
 		and gui.slotCards[2].synergy.Text == "x3" and gui.slotCards[3].spinning == false)
 
--- 스핀 중에는 슬롯 내용을 서버 상태가 덮어쓰지 않는다
 Hud.playRoll(gui, payload)
 state.me.slots = { "elastic_brawler", "elastic_brawler", "elastic_brawler" }
 Hud.update(gui, state)
@@ -332,6 +418,36 @@ if fxInst then
 		fxInst.announce({ kind = "slot_roll", slots = { "infinite_void", "saw_fiend", "nitro_striker" }, rarities = { "mythic", "epic", "uncommon" }, synergy = { kind = "none" }, mythic = true })
 	end)
 	check("U34d perfect/hit(ult)/swing/slot_roll 이벤트 처리 예외 없음", okEvents)
+end
+
+-- 입력 연결: HUD 가 넘기는 묶음 refs 가 실제 버튼으로 풀려 눌림을 잡는지(실기기 회귀 방지)
+local sent, payloads = {}, {}
+local fakeRemote = {
+	FireServer = function(_, action, payload)
+		table.insert(sent, action)
+		payloads[#sent] = payload
+	end,
+}
+local reached, inputState = pcall(function()
+	return InputModule.new(gui, fakeRemote, function()
+		return { 0, 0, 1 }
+	end)
+end)
+check("U35 Input 가 HUD 묶음 refs 로 연결된다(버튼 5 + 슬롯 3)", reached, tostring(inputState))
+if reached then
+	local press = { UserInputType = Enum.UserInputType.MouseButton1 }
+	gui.attackButton.button.InputBegan:Fire(press)
+	gui.skillButton.button.InputBegan:Fire(press)
+	gui.ultButton.button.InputBegan:Fire(press)
+	gui.dashButton.button.InputBegan:Fire(press)
+	gui.guardButton.button.InputBegan:Fire(press)
+	gui.guardButton.button.InputEnded:Fire(press)
+	gui.slotBtn2.InputBegan:Fire(press)
+	check("U35b 버튼 누름이 서버 Action 으로 전달(attack/skill/ult/dash/guard/guard_off/slot)",
+		sent[1] == "attack" and sent[2] == "skill" and sent[3] == "ult" and sent[4] == "dash"
+			and sent[5] == "guard" and sent[6] == "guard_off" and sent[7] == "slot" and payloads[7] == 2,
+		table.concat(sent, ","))
+	check("U35c 가드 홀드 상태 추적", inputState.guarding() == false)
 end
 
 print("------------------------------------------------------------")
