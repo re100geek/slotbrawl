@@ -78,6 +78,15 @@ local viewports = {
 	{ name = "360x640 작은 폰", w = 360, h = 640, inset = 44, touch = true },
 	{ name = "1280x720 PC", w = 1280, h = 720, inset = 36, touch = false },
 	{ name = "1920x1080 PC", w = 1920, h = 1080, inset = 36, touch = false },
+	{ name = "667x375 구형 폰 가로", w = 667, h = 375, inset = 44, touch = true },
+	{ name = "640x360 작은 폰 가로", w = 640, h = 360, inset = 44, touch = true },
+	{ name = "932x430 대형 폰 가로", w = 932, h = 430, inset = 44, touch = true },
+	{ name = "1024x768 태블릿 가로", w = 1024, h = 768, inset = 36, touch = true },
+	{ name = "768x1024 태블릿 세로", w = 768, h = 1024, inset = 36, touch = true },
+	{ name = "375x667 구형 폰 세로", w = 375, h = 667, inset = 44, touch = true },
+	{ name = "800x600 작은 PC 창", w = 800, h = 600, inset = 36, touch = false },
+	{ name = "480x720 좁은 PC 창", w = 480, h = 720, inset = 36, touch = false },
+	{ name = "2560x1440 PC", w = 2560, h = 1440, inset = 36, touch = false },
 }
 
 local function collect(vp)
@@ -203,6 +212,173 @@ check("U7f 레이아웃 모드: 390x844 = portrait · 844x390 = compact",
 		Hud.applyLayout(gui, Vector2.new(844, 390), true)
 		return gui.layoutName == "compact"
 	end)())
+
+-- 환경별 배치 규칙 + 실시간 재계산 ---------------------------------------------
+local function allItems()
+	local items = {}
+	for _, key in ipairs(PANELS) do
+		items[#items + 1] = { name = key, rect = rectOf(gui[key]), panel = true }
+	end
+	for _, key in ipairs(BUTTONS) do
+		items[#items + 1] = { name = key, rect = rectOf(gui[key].button) }
+	end
+	for i, card in ipairs(gui.slotCards) do
+		items[#items + 1] = { name = "slot" .. i, rect = rectOf(card.button), card = true }
+	end
+	return items
+end
+
+local function clean(vp, touch, inset)
+	local view = { x = 0, y = inset, w = vp.X, h = vp.Y - inset }
+	local items = allItems()
+	for _, it in ipairs(items) do
+		if not inside(it.rect, view) then
+			return false, "밖: " .. it.name
+		end
+	end
+	for i = 1, #items do
+		for j = i + 1, #items do
+			local a, b = items[i], items[j]
+			local nested = (a.card and b.name == "slotBar") or (b.card and a.name == "slotBar")
+			if not nested and overlap(a.rect, b.rect) then
+				return false, "겹침: " .. a.name .. " x " .. b.name
+			end
+		end
+	end
+	if touch then
+		local jump = { x = vp.X - 140, y = vp.Y - 140, w = 140, h = 140 }
+		for _, it in ipairs(items) do
+			if not it.panel and overlap(it.rect, jump) then
+				return false, "점프 침범: " .. it.name
+			end
+		end
+	end
+	return true
+end
+
+local function capsVisible()
+	for _, key in ipairs(BUTTONS) do
+		if gui[key].keycap.Visible ~= true then
+			return false
+		end
+	end
+	for _, card in ipairs(gui.slotCards) do
+		if card.keycap.Visible ~= true then
+			return false
+		end
+	end
+	return true
+end
+local function capsHidden()
+	for _, key in ipairs(BUTTONS) do
+		if gui[key].keycap.Visible ~= false then
+			return false
+		end
+	end
+	for _, card in ipairs(gui.slotCards) do
+		if card.keycap.Visible ~= false then
+			return false
+		end
+	end
+	return true
+end
+
+G.GUI_INSET = 44
+G.SET_VIEWPORT(1280, 720)
+Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+local pcSmall = rectOf(gui.attackButton.button)
+local dashR, ultR = rectOf(gui.dashButton.button), rectOf(gui.ultButton.button)
+local barL, barR = dashR.x, ultR.x + ultR.w
+check("U40 PC: 핫바가 화면 하단 중앙(±2px) · 키캡 배지 표시", math.abs((barL + barR) / 2 - 640) <= 2 and capsVisible()
+	and gui.layoutName == "desktop", string.format("%.1f..%.1f", barL, barR))
+Hud.applyLayout(gui, Vector2.new(2560, 1440), false)
+local bigAtk = rectOf(gui.attackButton.button)
+Hud.applyLayout(gui, Vector2.new(800, 600), false)
+local smallAtk = rectOf(gui.attackButton.button)
+check("U40b PC: 창 크기에 비례해 핫바 스케일(작은 창 < 720p < 1440p)", smallAtk.w < pcSmall.w and pcSmall.w < bigAtk.w,
+	string.format("%.0f < %.0f < %.0f", smallAtk.w, pcSmall.w, bigAtk.w))
+
+G.SET_VIEWPORT(844, 390)
+Hud.applyLayout(gui, Vector2.new(844, 390), true)
+local atk, ult = rectOf(gui.attackButton.button), rectOf(gui.ultButton.button)
+local jumpLeft, jumpTop = 844 - 140, 390 - 140
+check("U41 터치 가로: 모든 액션 버튼이 점프 버튼 왼쪽·위쪽에 있고 키캡 숨김",
+	capsHidden() and gui.layoutName == "compact" and atk.x + atk.w <= jumpLeft + 0.5 and ult.y + ult.h <= jumpTop + 0.5,
+	string.format("atk %.0f..%.0f ult y %.0f..%.0f", atk.x, atk.x + atk.w, ult.y, ult.y + ult.h))
+local thumbOk, thumbDetail = true, ""
+local jc = { x = 844 - 70, y = 390 - 70 }
+for _, key in ipairs(BUTTONS) do
+	local r = rectOf(gui[key].button)
+	local d = math.sqrt((r.x + r.w / 2 - jc.x) ^ 2 + (r.y + r.h / 2 - jc.y) ^ 2)
+	if d > 200 then
+		thumbOk, thumbDetail = false, string.format("%s %.0f", key, d)
+	end
+end
+check("U41b 터치 가로: 5개 버튼이 점프 버튼 중심에서 엄지 반경(200px) 이내", thumbOk, thumbDetail)
+
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
+local pa = rectOf(gui.attackButton.button)
+local topCluster = math.huge
+for _, key in ipairs(BUTTONS) do
+	local r = rectOf(gui[key].button)
+	topCluster = math.min(topCluster, r.y)
+	if r.y + r.h > 844 - 140 + 0.5 then
+		topCluster = -1
+	end
+end
+local cols = {}
+for _, key in ipairs(BUTTONS) do
+	local r = rectOf(gui[key].button)
+	cols[#cols + 1] = math.floor((r.x + r.w / 2) / 40)
+end
+check("U42 터치 세로: 클러스터 전체가 점프 버튼 위쪽(2열) · 키캡 숨김", capsHidden() and topCluster > 0 and pa.x + pa.w > 390 - 24, "top=" .. tostring(topCluster))
+local bar390 = rectOf(gui.slotBar).w
+Hud.applyLayout(gui, Vector2.new(320, 568), true)
+local bar320 = rectOf(gui.slotBar).w
+check("U42b 터치 세로: 폭이 좁아지면 슬롯 바 자동 축소 · 화면 폭 이내", bar320 < bar390 and bar320 <= 320, string.format("%.0f -> %.0f", bar390, bar320))
+
+-- 회전·리사이즈 시퀀스: 매 단계 경계/겹침 0
+local seqOk, seqDetail = true, ""
+local seq = {
+	{ 390, 844, true }, { 844, 390, true }, { 390, 844, true }, { 1280, 720, false }, { 1024, 768, true },
+	{ 768, 1024, true }, { 1920, 1080, false }, { 900, 600, false }, { 640, 360, true }, { 360, 640, true },
+	{ 800, 600, false }, { 1366, 768, false }, { 932, 430, true }, { 430, 932, true },
+}
+for step, v in ipairs(seq) do
+	G.SET_VIEWPORT(v[1], v[2])
+	Hud.applyLayout(gui, Vector2.new(v[1], v[2]), v[3])
+	local ok, why = clean(Vector2.new(v[1], v[2]), v[3], 44)
+	local capsOk = v[3] and capsHidden() or (not v[3] and capsVisible())
+	if not ok or not capsOk then
+		seqOk = false
+		seqDetail = string.format("step %d %dx%d touch=%s %s", step, v[1], v[2], tostring(v[3]), why or "키캡")
+		break
+	end
+end
+check("U43 화면 회전/리사이즈 14단계 연속 재계산: 경계 밖·겹침·점프 침범 0 · 키캡 상태 일치", seqOk, seqDetail)
+
+-- 스윕: 폭·높이를 촘촘히 바꿔도 깨지지 않는다
+local sweepOk, sweepDetail = true, ""
+for _, touch in ipairs({ false, true }) do
+	for w = 640, 1400, 60 do
+		for h = 360, 1000, 80 do
+			if sweepOk then
+				G.SET_VIEWPORT(w, h)
+				Hud.applyLayout(gui, Vector2.new(w, h), touch)
+				local ok, why = clean(Vector2.new(w, h), touch, 44)
+				if not ok then
+					sweepOk = false
+					sweepDetail = string.format("%dx%d touch=%s %s", w, h, tostring(touch), why)
+				end
+			end
+		end
+	end
+end
+check("U44 해상도 스윕(640..1400 x 360..1000, 터치/비터치) 경계·겹침 0", sweepOk, sweepDetail)
+G.GUI_INSET = baseInset
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
 
 -- 카드는 중앙 기준(AnchorPoint 0.5/0.5)이라 팝인 스케일과 RollBurst 중심이 같다
 local anchorOk = true

@@ -95,12 +95,31 @@ if player.Character then
 end
 setupCamera()
 
-local camera = workspace.CurrentCamera
-if camera then
-	camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-		Hud.applyLayout(refs, camera.ViewportSize)
-	end)
+-- 화면 크기·회전·카메라 교체·입력 방식(터치 ↔ 키보드)이 바뀌면 HUD 를 즉시 다시 계산한다
+local viewportConn = nil
+local function relayout()
+	local cam = workspace.CurrentCamera
+	if cam then
+		Hud.applyLayout(refs, cam.ViewportSize)
+	end
 end
+local function watchViewport()
+	if viewportConn then
+		viewportConn:Disconnect()
+		viewportConn = nil
+	end
+	local cam = workspace.CurrentCamera
+	if cam then
+		viewportConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(relayout)
+		relayout()
+	end
+end
+watchViewport()
+pcall(function()
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchViewport)
+	game:GetService("UserInputService"):GetPropertyChangedSignal("TouchEnabled"):Connect(relayout)
+	game:GetService("GuiService"):GetPropertyChangedSignal("TopbarInset"):Connect(relayout)
+end)
 
 local function step(dt)
 	fx.step(dt)

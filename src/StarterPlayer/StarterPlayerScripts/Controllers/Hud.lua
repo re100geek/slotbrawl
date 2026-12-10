@@ -229,7 +229,49 @@ function Hud.isTouch()
 end
 
 ----------------------------------------------------------------- 레이아웃 계산
--- 화면 크기에서 모든 사각형을 계산한다. 테스트는 이 값을 그대로 검사한다.
+-- 화면 크기·입력 방식에서 모든 사각형을 계산한다. 테스트는 이 값을 그대로 검사한다.
+--   desktop  : 비터치. 창 크기에 비례해 스케일되는 하단 중앙 핫바 + 키캡 배지
+--   compact  : 터치 가로. 우하단 점프 버튼(140x140) 둘레를 감싸는 엄지 부채꼴 · 키캡 숨김
+--   portrait : 터치 세로. 점프 버튼 위쪽 2열 클러스터 · 슬롯 폭 자동 축소 · 키캡 숨김
+local JUMP = 140 -- 로블록스 모바일 점프 버튼 자리(우하단 정사각형)
+local ARC_STEP = math.rad(22.5)
+
+local function arcOrder()
+	-- 엄지가 가장 쉽게 닿는 순서: 점프 바로 왼쪽부터 위쪽으로
+	return { "attackButton", "dashButton", "skillButton", "guardButton", "ultButton" }
+end
+
+-- 부채꼴: 중심은 점프 버튼 중심. θ=0 은 왼쪽, θ=90° 는 위쪽.
+local function buildArc(M, f)
+	local big, small = math.floor(56 * f + 0.5), math.floor(50 * f + 0.5)
+	local sizes = { big, small, small, small, small }
+	local need = 0
+	for i = 1, 4 do
+		-- 정사각형끼리라 대각선 방향에서는 중심 거리가 더 필요하다(축 방향 간격 기준)
+		local mid = (i - 0.5) * ARC_STEP
+		local axis = math.max(math.abs(math.sin(mid)), math.abs(math.cos(mid)))
+		local gap = math.max(sizes[i], sizes[i + 1]) + 6
+		need = math.max(need, gap / (axis * 2 * math.sin(ARC_STEP / 2)))
+	end
+	local half = JUMP / 2
+	local R = math.max(need, half + big / 2 + 10)
+	local cx, cy = half, half -- 오른쪽/아래쪽 기준 거리
+	local rects, items = {}, {}
+	for i, key in ipairs(arcOrder()) do
+		local theta = (i - 1) * ARC_STEP
+		local fromRight = cx + R * math.cos(theta)
+		local fromBottom = cy + R * math.sin(theta)
+		local size = sizes[i]
+		items[i] = { key = key, size = size, fromRight = fromRight, fromBottom = fromBottom }
+		rects[i] = { x = M.w - fromRight - size / 2, y = M.h - fromBottom - size / 2, w = size, h = size }
+	end
+	local topEdge = math.huge
+	for _, r in ipairs(rects) do
+		topEdge = math.min(topEdge, r.y)
+	end
+	return items, rects, topEdge, small
+end
+
 function Hud.metrics(viewport, touch)
 	local w = (viewport and viewport.X) or 960
 	local h = (viewport and viewport.Y) or 540
@@ -239,61 +281,74 @@ function Hud.metrics(viewport, touch)
 	if type(h) ~= "number" or h < 200 then
 		h = 540
 	end
+	touch = touch == true
 
-	local mode = "portrait"
-	if h < 520 then
-		mode = "compact"
-	elseif w >= 900 and h >= 560 then
-		mode = "desktop"
+	-- IgnoreGuiInset=false 라 HUD 영역은 상단바 아래부터다
+	local availH = math.max(160, h - Hud.topInset())
+
+	local mode = "desktop"
+	if touch then
+		mode = (h > w) and "portrait" or "compact"
 	end
 
-	local M = { mode = mode, w = w, h = h, touch = touch == true }
+	local M = { mode = mode, w = w, h = availH, rawH = h, touch = touch, keycaps = not touch }
+
+	local function sc(v)
+		return math.floor(v * M.scale + 0.5)
+	end
 
 	if mode == "desktop" then
-		M.side, M.top, M.bottom = 14, 10, 14
-		M.statusH, M.timerH, M.koH = 68, 68, 68
-		M.statusW, M.koW = 224, 152
-		M.cardW, M.cardH, M.cardGap = 150, 64, 6
-		M.btn, M.btnSmall, M.btnGap = 84, 66, 10
-		M.bannerH = 44
-		M.slotGapY = 8
+		M.scale = clamp(math.min(w / 1280, availH / 700), 0.75, 1.6)
+		M.side, M.top, M.bottom = sc(14), sc(10), sc(14)
+		M.statusH, M.timerH, M.koH = sc(68), sc(68), sc(68)
+		M.statusW, M.koW = sc(224), sc(152)
+		M.cardW, M.cardH, M.cardGap = sc(150), sc(64), sc(6)
+		M.btn, M.btnSmall, M.btnGap = sc(84), sc(66), sc(10)
+		M.bannerH = sc(44)
+		M.slotGapY = sc(8)
 	elseif mode == "portrait" then
+		M.scale = 1
 		M.side, M.top, M.bottom = 10, 8, 12
 		M.statusH, M.timerH, M.koH = 56, 56, 56
 		M.statusW, M.koW = 142, 90
 		M.cardH, M.cardGap = 56, 6
-		M.btn, M.btnSmall, M.btnGap = 76, 62, 8
+		M.btnGap = 8
 		M.bannerH = 38
 		M.slotGapY = 6
-		M.cardW = math.floor((w - M.side * 2 - 8 - M.cardGap * 2) / 3)
-		M.cardW = clamp(M.cardW, 78, 116)
+		M.cardW = 116
 	else
+		-- 세로 여유가 커도 부채꼴이 화면 가운데 문구 영역을 잠식하지 않도록 폭으로도 제한
+		M.scale = clamp(math.min(availH / 346, (w / 2 - 60) / 250), 0.9, 1.3)
 		M.side, M.top, M.bottom = 10, 6, 8
-		M.statusH, M.timerH, M.koH = 48, 48, 48
-		M.statusW, M.koW = 156, 110
-		M.cardW, M.cardH, M.cardGap = 100, 50, 5
-		M.btn, M.btnSmall, M.btnGap = 60, 50, 7
-		M.bannerH = 30
+		M.statusH, M.timerH, M.koH = sc(48), sc(48), sc(48)
+		M.statusW, M.koW = sc(156), sc(110)
+		M.cardW, M.cardH, M.cardGap = sc(100), sc(50), 5
+		M.btnGap = 7
+		M.bannerH = sc(30)
 		M.slotGapY = 6
 	end
 
-	-- 상단 한 줄: 상태 | 타이머 | KO (가운데는 남는 폭을 쓰되 최대 170)
-	local gapX = 8
-	if mode == "compact" then
-		gapX = 6
-	end
+	-- 슬롯 폭 자동 축소: 3장 + 바 패딩이 화면 안에 들어오게
+	local fitCard = math.floor((w - M.side * 2 - 8 - M.cardGap * 2) / 3)
+	M.cardW = clamp(math.min(M.cardW, fitCard), 64, 400)
+
+	-- 상단 한 줄: 상태 | 타이머 | KO (가운데는 남는 폭을 쓰되 최대 170*scale)
+	local gapX = (mode == "desktop") and sc(8) or ((mode == "compact") and 6 or 8)
 	M.gapX = gapX
+	local timerMax = math.floor(170 * M.scale)
 	local timerW = w - M.side * 2 - M.statusW - M.koW - gapX * 2
 	if timerW < 78 then
 		M.statusW = math.max(112, M.statusW - (78 - timerW))
 		timerW = w - M.side * 2 - M.statusW - M.koW - gapX * 2
 	end
-	M.timerW = clamp(math.floor(timerW), 74, 170)
-	-- 넓은 화면에서는 타이머를 화면 정중앙에 둔다(상태·KO 칩은 양 끝)
-	if timerW > 170 then
+	M.timerW = clamp(math.floor(timerW), 74, timerMax)
+	-- 정중앙에 둘 수 있으면 중앙, 상태·KO 칩에 닿으면 둘 사이 가운데로
+	local leftEdge = M.side + M.statusW + M.gapX
+	local rightEdge = w - M.side - M.koW - M.gapX
+	if w / 2 - M.timerW / 2 >= leftEdge and w / 2 + M.timerW / 2 <= rightEdge then
 		M.timerX = w / 2
 	else
-		M.timerX = M.side + M.statusW + M.gapX + M.timerW / 2
+		M.timerX = (leftEdge + rightEdge) / 2
 	end
 
 	-- 상단 한 줄 y, 슬롯 바 아래로 이어지는 세로 흐름
@@ -304,19 +359,81 @@ function Hud.metrics(viewport, touch)
 	M.bannerY = M.slotY + M.slotBarH + 6
 	M.centerY = M.bannerY + M.bannerH + 4
 	M.comboY = M.centerY + 30
+	M.flowBottom = M.comboY + 26
 
-	-- 하단: 데스크톱/가로는 가운데 핫바, 세로는 오른쪽 클러스터
-	M.jumpReserve = 0
-	if mode == "portrait" then
-		if M.touch then
-			M.jumpReserve = 140
+	-- 하단 액션
+	M.buttons = {} -- key -> { size, fromRight, fromBottom } (오른쪽·아래 기준 중심 거리)
+	M.btnRects = {} -- 중앙 흐름 문구가 피해야 할 버튼 사각형(HUD 좌표)
+	if mode == "desktop" then
+		-- 가운데 핫바. 창이 좁으면 버튼을 더 줄여 폭에 맞춘다.
+		local function rowWidth(btn, small, gap)
+			return small * 2 + btn * 3 + gap * 4
 		end
-		M.clusterW = M.btn * 2 + M.btnGap
-		M.clusterH = M.btn + (M.btn - 6 + M.btnGap) + (M.btnSmall + M.btnGap)
-	else
-		local total = (M.btnSmall * 2) + (M.btn * 3) + M.btnGap * 4
-		M.rowW = total
+		local avail = w - M.side * 2
+		if rowWidth(M.btn, M.btnSmall, M.btnGap) > avail then
+			local k = avail / rowWidth(M.btn, M.btnSmall, M.btnGap)
+			M.btn = math.max(44, math.floor(M.btn * k))
+			M.btnSmall = math.max(44, math.floor(M.btnSmall * k))
+			M.btnGap = math.max(4, math.floor(M.btnGap * k))
+		end
+		M.rowW = rowWidth(M.btn, M.btnSmall, M.btnGap)
 		M.rowH = M.btn
+	elseif mode == "portrait" then
+		-- 점프 버튼 바로 위 2열 클러스터. 위쪽은 중앙 흐름 문구 아래까지만.
+		local avail = availH - (JUMP + 8) - (M.flowBottom + 8)
+		local b = clamp(math.floor((avail - M.btnGap * 2 + 8) / 3), 50, 76)
+		local bs = b - 6
+		M.btn, M.btnSmall = b, bs
+		local gap = M.btnGap
+		local col0 = M.side + b / 2 -- 오른쪽 열 중심(오른쪽 기준)
+		local col1 = M.side + b + gap + b / 2
+		local row1 = JUMP + 8 + b / 2
+		local row2 = JUMP + 8 + b + gap + bs / 2
+		local row3 = JUMP + 8 + b + gap + bs + gap + (bs + 4) / 2
+		M.buttons.attackButton = { size = b, fromRight = col0, fromBottom = row1 }
+		M.buttons.skillButton = { size = b - 4, fromRight = col1 - 2, fromBottom = row1 }
+		M.buttons.dashButton = { size = bs, fromRight = col0 - (b - bs) / 2, fromBottom = row2 }
+		M.buttons.guardButton = { size = bs, fromRight = col1 - (b - bs) / 2, fromBottom = row2 }
+		M.buttons.ultButton = { size = bs + 4, fromRight = col0 - (b - bs - 4) / 2, fromBottom = row3 }
+		M.clusterW = b * 2 + gap
+		M.clusterH = row3 + (bs + 4) / 2 - JUMP
+	else
+		-- 터치 가로: 부채꼴. 위쪽 KO 칩과 겹치면 버튼을 줄인다(최소 44).
+		local f = M.scale
+		local items, rects, topEdge, small = buildArc(M, f)
+		local limit = M.topY + M.koH + 6
+		while topEdge < limit and small > 44 do
+			f = f - 0.03
+			items, rects, topEdge, small = buildArc(M, f)
+		end
+		for i, it in ipairs(items) do
+			M.buttons[it.key] = { size = it.size, fromRight = it.fromRight, fromBottom = it.fromBottom }
+			M.btnRects[i] = rects[i]
+		end
+		M.btn, M.btnSmall = items[1].size, small
+		-- 작은 화면: 슬롯 바가 부채꼴 버튼에 닿으면 카드 폭을 줄인다(최소 64)
+		local barTop, barBottom = M.slotY, M.slotY + M.slotBarH
+		local limitX = math.huge
+		for _, r in ipairs(M.btnRects) do
+			if r.y < barBottom + 6 and barTop < r.y + r.h + 6 and r.x > w / 2 then
+				limitX = math.min(limitX, r.x)
+			end
+		end
+		if limitX < math.huge then
+			local halfBar = limitX - 8 - w / 2
+			local cw = math.floor((halfBar * 2 - 8 - M.cardGap * 2) / 3)
+			if cw < M.cardW then
+				M.cardW = math.max(64, cw)
+				M.slotBarW = M.cardW * 3 + M.cardGap * 2 + 8
+			end
+		end
+	end
+	if mode == "portrait" then
+		for key, b in pairs(M.buttons) do
+			M.btnRects[#M.btnRects + 1] = {
+				x = w - b.fromRight - b.size / 2, y = availH - b.fromBottom - b.size / 2, w = b.size, h = b.size,
+			}
+		end
 	end
 	return M
 end
@@ -906,6 +1023,7 @@ function Hud.applyLayout(refs, viewport, touch)
 	local M = Hud.metrics(viewport, touch)
 	refs.metrics = M
 	refs.layoutName = M.mode
+	refs.keycapsOn = M.keycaps
 
 	-- 상단 한 줄
 	place(refs.statusPanel, 0, 0, M.side, M.topY, M.statusW, M.statusH)
@@ -917,13 +1035,10 @@ function Hud.applyLayout(refs, viewport, touch)
 	for i, card in ipairs(refs.slotCards) do
 		card.button.Size = UDim2.fromOffset(M.cardW, M.cardH)
 		card.button.Position = UDim2.fromOffset(4 + (i - 1) * (M.cardW + M.cardGap) + M.cardW / 2, 4 + M.cardH / 2)
+		if card.keycap then
+			card.keycap.Visible = M.keycaps and not (card.synergyPill and card.synergyPill.Visible)
+		end
 	end
-
-	-- 배너 · 리스폰 문구 · 콤보 (가운데 세로 흐름)
-	local bannerW = math.min(M.w - M.side * 2, M.cardW * 3 + M.cardGap * 2 + 8)
-	place(refs.banner, 0.5, 0, 0, M.bannerY, bannerW, M.bannerH)
-	place(refs.centerInfo, 0.5, 0, 0, M.centerY, math.min(300, M.w - M.side * 2), 28)
-	place(refs.comboBox, 0.5, 0, 0, M.comboY, math.min(300, M.w - M.side * 2), 26)
 
 	-- 하단 액션 버튼
 	local function put(key, anchorX, anchorY, px, py, size)
@@ -933,19 +1048,17 @@ function Hud.applyLayout(refs, viewport, touch)
 		end
 		place(b.button, anchorX, anchorY, px, py, size, size)
 	end
+	-- 중심 거리(오른쪽·아래 기준)로 두는 버튼: 터치 클러스터용
+	local function putCenter(key, spec)
+		put(key, 0.5, 0.5, -spec.fromRight + M.w * 0, -spec.fromBottom, spec.size)
+		local b = refs[key]
+		if b then
+			b.button.AnchorPoint = Vector2.new(0.5, 0.5)
+			b.button.Position = UDim2.new(1, -spec.fromRight, 1, -spec.fromBottom)
+		end
+	end
 
-	if M.mode == "portrait" then
-		-- 오른쪽 아래 2열 클러스터: 점프 버튼(우하단 140x140) 자리를 비워 둔다
-		local rightBase = -(M.side + M.jumpReserve)
-		local colStep = M.btn + M.btnGap
-		local rowStep = M.btn + M.btnGap
-		put("attackButton", 1, 1, rightBase, -M.bottom, M.btn)
-		put("skillButton", 1, 1, rightBase - colStep, -M.bottom, M.btn - 4)
-		-- 대시는 이동 중에도 누르는 버튼이라 엄지 가까이, 궁은 가장 바깥(위)에 둔다
-		put("dashButton", 1, 1, rightBase, -M.bottom - rowStep, M.btnSmall)
-		put("guardButton", 1, 1, rightBase - colStep, -M.bottom - rowStep, M.btnSmall)
-		put("ultButton", 1, 1, rightBase, -M.bottom - rowStep * 2, M.btnSmall + 4)
-	else
+	if M.mode == "desktop" then
 		-- 가운데 핫바: [DASH][BLOCK][ATK][SKILL][ULT]
 		local order = {
 			{ key = "dashButton", size = M.btnSmall },
@@ -964,7 +1077,35 @@ function Hud.applyLayout(refs, viewport, touch)
 			put(item.key, 0.5, 1, x + item.size / 2, -M.bottom, item.size)
 			x = x + item.size + M.btnGap
 		end
+	else
+		for key, spec in pairs(M.buttons) do
+			putCenter(key, spec)
+		end
 	end
+
+	-- 키캡 배지: PC 만 보인다(터치에는 키보드가 없다)
+	for _, key in ipairs({ "attackButton", "skillButton", "ultButton", "guardButton", "dashButton" }) do
+		local b = refs[key]
+		if b and b.keycap then
+			b.keycap.Visible = M.keycaps
+		end
+	end
+
+	-- 배너 · 리스폰 문구 · 콤보 (가운데 세로 흐름). 터치 클러스터 쪽으로 번지지 않게 폭을 줄인다.
+	local function flowWidth(y, h, want)
+		local limit = M.w - M.side * 2
+		for _, r in ipairs(M.btnRects) do
+			if r.y < y + h + 4 and y < r.y + r.h + 4 and r.x > M.w / 2 then
+				limit = math.min(limit, 2 * (r.x - 8 - M.w / 2))
+			end
+		end
+		return math.max(60, math.min(want, limit))
+	end
+	local bannerW = math.min(M.w - M.side * 2, M.slotBarW)
+	local infoW = math.min(300, M.w - M.side * 2)
+	place(refs.banner, 0.5, 0, 0, M.bannerY, flowWidth(M.bannerY, M.bannerH, bannerW), M.bannerH)
+	place(refs.centerInfo, 0.5, 0, 0, M.centerY, flowWidth(M.centerY, 28, infoW), 28)
+	place(refs.comboBox, 0.5, 0, 0, M.comboY, flowWidth(M.comboY, 26, infoW), 26)
 	return M
 end
 
@@ -1046,7 +1187,7 @@ function Hud.update(refs, state)
 			end
 			card.synergy.Text = mark
 			card.synergyPill.Visible = mark ~= ""
-			card.keycap.Visible = mark == ""
+			card.keycap.Visible = refs.keycapsOn ~= false and mark == ""
 		end
 		setCardActive(card, i == me.activeSlot)
 
@@ -1227,7 +1368,7 @@ function Hud.playRoll(refs, payload)
 		card.cdText.Text = ""
 		card.synergyPill.Visible = false
 		card.synergy.Text = ""
-		card.keycap.Visible = true
+		card.keycap.Visible = refs.keycapsOn ~= false
 		card.odds.Text = ""
 		card.rarityBar.BackgroundColor3 = Color3.fromRGB(120, 126, 146)
 		card.rarity.Text = ""
