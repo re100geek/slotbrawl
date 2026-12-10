@@ -1447,6 +1447,95 @@ end)()
 	CombatService.ko(actor1, actor2, "test")
 	check("I5b 각성은 시간이 지나면 0 · KO 되면 즉시 해제", expired == 0 and actor1.awakenUntil == 0)
 	advance(Config.FFA.RespawnTime + 0.5)
+
+	-- I6: 각성 버프: 대미지 +15%(M1·스킬·궁 공통) · 걷기 속도 +12%(가드 배율과 곱) · 만료/KO/리셋 시 원래대로
+	local function m1Loss(index)
+		-- fightReset 은 각성도 해제하므로(reset 검사) 측정 중에는 직전 값을 되돌려 놓는다
+		local keep = actor1.awakenUntil
+		fightReset(actor1, actor2)
+		actor1.awakenUntil = keep
+		setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+		place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+		place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+		actor1.combo = index - 1
+		actor1.comboAt = Roster.now()
+		local before = actor2.hp
+		CombatService.attack(actor1)
+		local loss = before - actor2.hp
+		advance(1.2)
+		return loss
+	end
+	local walk = function(actor)
+		local humanoid = actor.player.Character:FindFirstChild("Humanoid")
+		return humanoid.WalkSpeed
+	end
+	local base1, base4 = m1Loss(1), m1Loss(4)
+	actor1.awakenUntil = Roster.now() + 30
+	local buff1, buff4 = m1Loss(1), m1Loss(4)
+	actor1.awakenUntil = Roster.now() + 30
+	setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+	place(P2, Vector3.new(0, 3, 12), Vector3.new(0, 3, 0))
+	local hpBeforeSkill = actor2.hp
+	CombatService.skill(actor1)
+	advance(1.0)
+	local skillBuffed = hpBeforeSkill - actor2.hp
+	actor1.awakenUntil = 0
+	fightReset(actor1, actor2)
+	place(P2, Vector3.new(0, 3, 12), Vector3.new(0, 3, 0))
+	actor1.skillReadyAt = { 0, 0, 0 }
+	local hpBeforeBase = actor2.hp
+	CombatService.skill(actor1)
+	advance(1.0)
+	local skillBase = hpBeforeBase - actor2.hp
+	check("I6 각성 대미지 +15%: M1 1타 5→6 · 4타 10→12 · 스킬 18→21(반올림, 서버 계산)",
+		base1 == 5 and buff1 == 6 and base4 == 10 and buff4 == 12 and skillBase == 18 and skillBuffed == 21,
+		string.format("m1 %d/%d %d/%d skill %d/%d", base1, buff1, base4, buff4, skillBase, skillBuffed))
+
+	fightReset(actor1, actor2)
+	advance(0.3)
+	local normalSpeed = walk(actor1)
+	actor1.awakenUntil = Roster.now() + 5
+	advance(0.3)
+	local fastSpeed = walk(actor1)
+	CombatService.guard(actor1, true)
+	advance(0.3)
+	local guardFast = walk(actor1)
+	CombatService.guard(actor1, false)
+	actor1.awakenUntil = Roster.now() + 0.4
+	advance(1.0)
+	local expiredSpeed = walk(actor1)
+	check("I6b 각성 이동속도 +12%(16→17.92) · 가드 중 ×0.6 과 곱 · 만료되면 자동으로 16",
+		near(normalSpeed, Config.Bot.WalkSpeed) and near(fastSpeed, Config.Bot.WalkSpeed * 1.12, 0.01)
+			and near(guardFast, Config.Bot.WalkSpeed * 1.12 * Config.Combat.GuardWalkMul, 0.01) and near(expiredSpeed, Config.Bot.WalkSpeed),
+		string.format("%.2f/%.2f/%.2f/%.2f", normalSpeed, fastSpeed, guardFast, expiredSpeed))
+
+	-- 사망: 각성 해제 + 죽은 동안 버프 판정 false · 리셋: 해제
+	fightReset(actor1, actor2)
+	actor1.awakenUntil = Roster.now() + 30
+	local alive = Roster.awakened(actor1)
+	CombatService.ko(actor1, actor2, "test")
+	local deadOff = not Roster.awakened(actor1) and actor1.awakenUntil == 0
+	advance(Config.FFA.RespawnTime + 0.6)
+	local respawnSpeed = walk(actor1)
+	local respawnMul = Roster.awakenSpeedMul(actor1)
+	actor2.awakenUntil = Roster.now() + 30
+	CombatService.reset()
+	check("I6c 각성 중 KO → 즉시 해제 · 리스폰 뒤 속도 16/배율 1 · CombatService.reset() 도 해제",
+		alive and deadOff and near(respawnSpeed, Config.Bot.WalkSpeed) and respawnMul == 1 and actor2.awakenUntil == 0,
+		string.format("speed=%.2f mul=%s", respawnSpeed, tostring(respawnMul)))
+
+	-- 실전 경로: 궁 임팩트 → 각성 10초 동안 M1 +15% → 끝나면 원래 대미지
+	fightReset(actor1, actor2)
+	setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+	place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+	place(P2, Vector3.new(0, 3, 8), Vector3.new(0, 3, 0))
+	actor1.ultGauge = 100
+	CombatService.ult(actor1)
+	advance(KitTable.get("elastic_brawler").ult.duration + 0.5)
+	local during = m1Loss(1)
+	advance(Config.Awaken.Duration + 0.5)
+	local after = m1Loss(1)
+	check("I6d 궁 사용 → 각성 중 M1 6 · Config.Awaken.Duration 뒤 5로 복구", during == 6 and after == 5, during .. "/" .. after)
 end)()
 
 print("------------------------------------------------------------")

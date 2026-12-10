@@ -188,6 +188,15 @@ local function kitIdOf(actor)
 	return SlotService.activeKitId(actor)
 end
 
+-- 키트/시너지 배율에 각성 버프(대미지 +Config.Awaken.DamageBonus)를 곱한다. 대미지를 정하는 곳은 전부 이 함수를 쓴다.
+function CombatService.mods(actor)
+	local dmgMul, cdMul = SlotService.mods(actor)
+	if Roster.awakened(actor) then
+		dmgMul = dmgMul * (1 + Config.Awaken.DamageBonus)
+	end
+	return dmgMul, cdMul
+end
+
 -- 벽 콤보 연출 플래그: 외곽 담장(안쪽면 = 반지름 - 1.5) 가까이에서 맞았는가. 절벽 개구부(담장 없음)는 제외.
 -- 연출 전용이다: 대미지·넉백·스턴은 이 값과 무관하다.
 local WALL_HALF_THICKNESS = 1.5
@@ -411,7 +420,7 @@ function CombatService.attack(actor)
 	})
 	local result = "miss"
 	if target then
-		local dmgMul = SlotService.mods(actor)
+		local dmgMul = CombatService.mods(actor)
 		result = CombatService.damage(actor, target, kit.m1.dmg[index] * dmgMul, {
 			kind = "m1",
 			tier = isFinisher and "heavy" or "light",
@@ -593,7 +602,7 @@ function CombatService.skill(actor)
 	if not run then
 		return false, "no_archetype"
 	end
-	local dmgMul, cdMul = SlotService.mods(actor)
+	local dmgMul, cdMul = CombatService.mods(actor)
 	actor.skillReadyAt[slot] = now + skill.cd * cdMul
 	dropGuard(actor, now)
 	actor.combo = 0
@@ -645,7 +654,7 @@ function CombatService.ult(actor)
 		end
 	end
 
-	local dmgMul = SlotService.mods(actor)
+	local dmgMul = CombatService.mods(actor)
 	actor.ultGauge = 0
 	dropGuard(actor, now)
 	actor.combo = 0
@@ -685,7 +694,7 @@ function CombatService.ult(actor)
 		local hitCount = 0
 		-- 시전자가 컷씬 중 나갔거나 죽었으면 판정하지 않는다
 		if actor.alive and Roster.actors[actor.id] == actor then
-			-- 각성(버서크) 모드 진입: 스킬바 4칸 교체는 클라 표시 전용(스냅샷 awaken 으로 전달)
+			-- 각성(버서크) 모드 진입: 대미지/이동속도 버프(서버) + 스킬바 4칸 교체(클라 표시, 스냅샷 awaken 으로 전달)
 			actor.awakenUntil = now + ult.impactTime + Config.Awaken.Duration
 			actor.awakenKitId = kit.id
 			Net.fireAll("Fx", {
@@ -874,7 +883,7 @@ function CombatService.update(dt)
 				local character = actor.player and actor.player.Character
 				local humanoid = character and character:FindFirstChild("Humanoid")
 				if humanoid then
-					local speed = CombatService.BASE_WALKSPEED
+					local speed = CombatService.BASE_WALKSPEED * Roster.awakenSpeedMul(actor)
 					if Roster.isGuarding(actor) then
 						speed = speed * Config.Combat.GuardWalkMul
 					end

@@ -1322,7 +1322,7 @@ end
 
 -- 각성(버서크) 모드: 궁 직후 Config.Awaken.Duration 초 동안 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이
 -- 키트의 각성 이름(ult.mode.skills)과 오라 색 테두리로 바뀌고, ULT 칸·궁 바는 남은 시간 게이지로 바뀐다.
--- 표시 전용이다: 버튼이 보내는 행동(공격/스킬/가드/대시)과 서버 수치는 그대로다.
+-- 이 함수는 표시만 바꾼다(버프 수치는 서버가 적용): 버튼이 보내는 행동(공격/스킬/가드/대시)과 서버 수치는 그대로다.
 Hud.AWAKEN_CELLS = {
 	{ key = "attackButton", default = "ATK" },
 	{ key = "skillButton", default = "SKILL" },

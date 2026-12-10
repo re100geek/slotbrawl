@@ -275,7 +275,7 @@ local function move(actor, dt)
 			local kit = SlotService.activeKit(actor)
 			local keep = kit and kit.m1.range * Config.Bot.KeepRangeMul or 4
 			if delta.Magnitude > keep then
-				step = delta.Unit * Config.Bot.WalkSpeed * dt
+				step = delta.Unit * Config.Bot.WalkSpeed * Roster.awakenSpeedMul(actor) * dt
 				moving = true
 			end
 		end

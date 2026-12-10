@@ -61,6 +61,16 @@ function Roster.aliveCount()
 	return n
 end
 
+-- 각성(버서크) 버프 상태: 살아 있고 awakenUntil 이 남아 있을 때만 true(만료·사망·리셋이면 자동 false)
+function Roster.awakened(actor)
+	return actor ~= nil and actor.alive == true and (actor.awakenUntil or 0) > Roster.now()
+end
+
+-- 각성 중 걷기 속도 배율(아니면 1)
+function Roster.awakenSpeedMul(actor)
+	return Roster.awakened(actor) and (1 + Config.Awaken.SpeedBonus) or 1
+end
+
 function Roster.byId(id)
 	return Roster.actors[id]
 end
