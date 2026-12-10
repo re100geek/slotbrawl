@@ -2,18 +2,19 @@
 	SLOTBRAWL · 원격 이벤트 허브
 
 	서버가 폴더와 RemoteEvent 를 만들고, 클라이언트는 ReplicatedStorage.Remotes 를 기다린다.
-	- Action    : 클라이언트 → 서버 (attack / guard / guardRelease / dash / spin / reroll)
+	- Action    : 클라이언트 → 서버 (attack / skill / ult / slot / guard / guard_off / dash)
 	- State     : 서버 → 클라이언트 (HUD 스냅샷, 초당 5회)
-	- Spin      : 서버 → 클라이언트 (릴 결과 + 리롤 상태)
-	- Fx        : 서버 → 클라이언트 (타격/코인/탈락 연출)
-	- Announce  : 서버 → 클라이언트 (라운드 시작/정산/이벤트 배너)
+	- Spin      : 서버 → 클라이언트 (V1 릴 결과. Step 3 서바이벌용으로 보존)
+	- Fx        : 서버 → 클라이언트 (타격/가드/대시/KO 연출)
+	- Announce  : 서버 → 클라이언트 (슬롯 롤 결과·잭팟 등 배너)
+	- Cutscene  : 서버 → 클라이언트 (궁극기 컷씬 시작/중단. 판정은 서버가 impactTime 에 확정)
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Net = {}
 
-Net.NAMES = { "Action", "State", "Spin", "Fx", "Announce" }
+Net.NAMES = { "Action", "State", "Spin", "Fx", "Announce", "Cutscene" }
 Net.remotes = {}
 
 function Net.setup()

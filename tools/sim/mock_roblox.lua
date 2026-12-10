@@ -984,7 +984,9 @@ function G.RESPAWN_PLAYER(player)
 	player.Character = newInstance("Model", player.Name .. "Char", workspace)
 	local hrp = newInstance("Part", "HumanoidRootPart", player.Character)
 	hrp.CFrame = CFrame.new(0, 3, 18)
-	newInstance("Humanoid", "Humanoid", player.Character).Health = 100
+	local hum = newInstance("Humanoid", "Humanoid", player.Character)
+	hum.Health = 100
+	hum.Died = newSignal()
 	player.CharacterAdded:Fire(player.Character)
 end
 

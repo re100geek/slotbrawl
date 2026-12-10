@@ -1,8 +1,9 @@
 --[[
-	SLOTBRAWL · 입력 (모바일 버튼 + 키보드)
+	SLOTBRAWL · 입력 (V2: PC 키보드/마우스 + 모바일 버튼 8개)
 
-	버튼 3개(공격·가드·대시) + 스핀. 가드는 누르고 있는 동안 유지된다.
-	키보드: Z 공격 / X 가드 / C 대시 / Q 스핀.
+	PC   : LMB/Z 공격 · E 스킬 · R 궁극기 · F/X 가드(홀드) · Q/C 대시 · 1/2/3 슬롯
+	모바일: ATK · SKILL · ULT · BLOCK(홀드) · DASH · 슬롯 카드 1/2/3 탭
+	입력은 서버에 "요청"만 보낸다(가능 여부는 서버가 판정).
 ]]
 
 local UserInputService = game:GetService("UserInputService")
@@ -11,17 +12,16 @@ local Input = {}
 
 local ATTACK_INTERVAL = 0.12
 
+local function isPress(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+end
+
 function Input.new(refs, actionRemote, getMoveDirection)
 	local lastAttack = 0
 	local guarding = false
 
 	local function send(action, payload)
 		actionRemote:FireServer(action, payload)
-	end
-
-	local function dash()
-		local direction = getMoveDirection and getMoveDirection() or { 0, 0, 0 }
-		send("dash", direction)
 	end
 
 	local function attack()
@@ -33,13 +33,29 @@ function Input.new(refs, actionRemote, getMoveDirection)
 		send("attack")
 	end
 
+	local function skill()
+		send("skill")
+	end
+
+	local function ult()
+		send("ult")
+	end
+
+	local function dash()
+		local direction = getMoveDirection and getMoveDirection() or { 0, 0, 0 }
+		send("dash", direction)
+	end
+
+	local function slot(index)
+		send("slot", index)
+	end
+
 	local function guardOn()
 		if guarding then
 			return
 		end
 		guarding = true
 		send("guard")
-		refs.guardButton.BackgroundColor3 = refs.guardButton.BackgroundColor3:Lerp(Color3.fromRGB(255, 255, 255), 0.35)
 	end
 
 	local function guardOff()
@@ -51,48 +67,67 @@ function Input.new(refs, actionRemote, getMoveDirection)
 	end
 
 	local function bindHold(button, onDown, onUp)
+		if not button then
+			return
+		end
 		button.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch
-			then
+			if isPress(input) then
 				onDown()
 			end
 		end)
 		button.InputEnded:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch
-			then
-				if onUp then
-					onUp()
-				end
+			if isPress(input) and onUp then
+				onUp()
 			end
 		end)
 	end
 
 	bindHold(refs.attackButton, attack, nil)
-	bindHold(refs.spinButton, function()
-		send("spin")
-	end, nil)
+	bindHold(refs.skillButton, skill, nil)
+	bindHold(refs.ultButton, ult, nil)
 	bindHold(refs.guardButton, guardOn, guardOff)
 	bindHold(refs.dashButton, dash, nil)
+	for index = 1, 3 do
+		bindHold(refs["slotBtn" .. index], function()
+			slot(index)
+		end, nil)
+	end
+
+	local KEY_ACTIONS = {
+		[Enum.KeyCode.Z] = attack,
+		[Enum.KeyCode.E] = skill,
+		[Enum.KeyCode.R] = ult,
+		[Enum.KeyCode.F] = guardOn,
+		[Enum.KeyCode.X] = guardOn,
+		[Enum.KeyCode.Q] = dash,
+		[Enum.KeyCode.C] = dash,
+		[Enum.KeyCode.One] = function()
+			slot(1)
+		end,
+		[Enum.KeyCode.Two] = function()
+			slot(2)
+		end,
+		[Enum.KeyCode.Three] = function()
+			slot(3)
+		end,
+	}
 
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
 		end
-		if input.KeyCode == Enum.KeyCode.Z then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			attack()
-		elseif input.KeyCode == Enum.KeyCode.X then
-			guardOn()
-		elseif input.KeyCode == Enum.KeyCode.C then
-			dash()
-		elseif input.KeyCode == Enum.KeyCode.Q then
-			send("spin")
+			return
+		end
+		local action = KEY_ACTIONS[input.KeyCode]
+		if action then
+			action()
 		end
 	end)
 
 	UserInputService.InputEnded:Connect(function(input)
-		if input.KeyCode == Enum.KeyCode.X then
+		if input.KeyCode == Enum.KeyCode.F or input.KeyCode == Enum.KeyCode.X then
 			guardOff()
 		end
 	end)

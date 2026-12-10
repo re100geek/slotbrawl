@@ -1,14 +1,12 @@
 --[[
-	SLOTBRAWL · 서버 로직 헤드리스 시나리오 (Roblox 없이 실행)
+	SLOTBRAWL · V2 Step 1 서버 시나리오 (Roblox 없이 실행)
 
-	검증 범위
-	  A. 부팅: 아레나·원격 이벤트·로비
-	  B. 코인: 필드 코인 줍기 / 중앙 머신 점령 / 낙하 패널티
-	  C. 전투: 코인 강탈 / 쿨다운 / 3연타 넉백 / 퍼펙트 가드 / 일반 가드
-	  D. 스핀 확률: 순위 구간별 별 가중치 → 잭팟 분포
-	  E. 스핀 동작: 게이지 소모 / 심볼 효과 / 꽝 환급 / 리롤 토큰 / 스핀 방해
-	  F. 매치: 라운드 → 정산(1/2/3명 차등) → 결승 → 결과 / 동률 규칙 / HUD 스냅샷
-	  G. P1 개선: 제로섬 코인 · 중앙 머신 보급/경합 · 하위권 천장 · 첫 60초 온보딩 · 계측 6종
+	실제 서버 모듈을 모형 런타임에서 돌려 검증한다. 시간은 GAME.step 으로 가상 진행.
+	  A. 부트 · 본인 아바타 · 봇 백필 · 전장
+	  B. 30초 자동 3슬롯 롤 · 확률 · 천장 · 시너지 · 슬롯 전환/쿨다운
+	  C. 전투 기본기 · 대표 5키트(M1 4연타 · 스킬 아키타입 · 가드 · 퍼펙트 · 대시)
+	  D. 궁극기 컷씬 · impactTime 지연 판정 · 롤 예약
+	  E. KO · 회복 · 리스폰 · 계측 · Step 3 보존 모듈
 ]]
 
 local G = _G
@@ -19,15 +17,14 @@ local SS = GAME.ServerScriptService
 local ServerFolder = SS:WaitForChild("Server")
 
 local Config = require(RS.Shared.Config)
-local SpinTable = require(RS.Shared.SpinTable)
+local KitTable = require(RS.Shared.KitTable)
 local Roster = require(ServerFolder.Roster)
 local Net = require(ServerFolder.Net)
 local ArenaBuilder = require(ServerFolder.ArenaBuilder)
-local CoinService = require(ServerFolder.CoinService)
+local SlotService = require(ServerFolder.SlotService)
 local CombatService = require(ServerFolder.CombatService)
-local SpinService = require(ServerFolder.SpinService)
 local BotService = require(ServerFolder.BotService)
-local MatchService = require(ServerFolder.MatchService)
+local FfaService = require(ServerFolder.FfaService)
 local Telemetry = require(ServerFolder.Telemetry)
 
 local passed, failed = 0, 0
@@ -41,31 +38,25 @@ local function check(name, condition, detail)
 	end
 end
 
-local function fireCount(name)
+local function near(a, b, tol)
+	return math.abs(a - b) <= (tol or 0.01)
+end
+
+local function fireCount(name, filter)
 	local n = 0
 	for _, entry in ipairs(G.FIRE_LOG or {}) do
-		if entry.remote == name then
+		if entry.remote == name and (not filter or filter(entry.args[1])) then
 			n = n + 1
 		end
 	end
 	return n
 end
 
-local function lastFire(name)
+local function lastFire(name, filter)
 	for i = #(G.FIRE_LOG or {}), 1, -1 do
 		local entry = G.FIRE_LOG[i]
-		if entry.remote == name then
-			return entry
-		end
-	end
-	return nil
-end
-
-local function fireWithTarget(name, target)
-	for i = #(G.FIRE_LOG or {}), 1, -1 do
-		local entry = G.FIRE_LOG[i]
-		if entry.remote == name and entry.target == target then
-			return entry
+		if entry.remote == name and (not filter or filter(entry.args[1])) then
+			return entry.args[1], entry
 		end
 	end
 	return nil
@@ -74,10 +65,10 @@ end
 local function advance(seconds, stepSize)
 	local step = stepSize or 0.1
 	local left = seconds
-	while left > 0 do
+	while left > 1e-9 do
 		local dt = math.min(step, left)
 		GAME.step(dt)
-		MatchService.update(dt)
+		FfaService.update(dt)
 		left = left - dt
 	end
 end
@@ -88,773 +79,932 @@ end
 
 local function place(player, position, lookAt)
 	local hrp = hrpOf(player)
-	if hrp then
-		if lookAt then
-			hrp.CFrame = CFrame.new(position, lookAt)
-		else
-			hrp.CFrame = CFrame.new(position)
+	hrp.Anchored = false
+	hrp.CFrame = CFrame.new(position, lookAt or (position + Vector3.new(0, 0, 10)))
+	hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+end
+
+local function countBots()
+	local n = 0
+	for _, actor in ipairs(Roster.all()) do
+		if actor.isBot then
+			n = n + 1
 		end
+	end
+	return n
+end
+
+local function setSlots(actor, a, b, c)
+	actor.slots = { a, b, c }
+	actor.slotRarities = { KitTable.get(a).rarity, KitTable.get(b).rarity, KitTable.get(c).rarity }
+	actor.synergy = KitTable.synergy(actor.slots)
+	actor.activeSlot = 1
+end
+
+-- 같은 값을 순환해 돌려주는 RNG(결정적 롤). 슬롯 하나당 [희귀도, 키트] 두 값을 쓴다.
+local function scripted(values)
+	local i = 0
+	return function()
+		i = i + 1
+		return values[(i - 1) % #values + 1]
 	end
 end
 
-print("=== SLOTBRAWL boot ===")
+local function resetActor(actor)
+	actor.alive = true
+	actor.hp = actor.maxHp
+	actor.stunUntil = 0
+	actor.invulnUntil = 0
+	actor.castUntil = 0
+	actor.cutsceneUntil = 0
+	actor.guardUntil = 0
+	actor.combo = 0
+	actor.comboAt = 0
+	actor.attackReadyAt = 0
+	actor.dashReadyAt = 0
+	actor.skillReadyAt = { 0, 0, 0 }
+	actor.slotSwapReadyAt = 0
+	actor.ultGauge = 0
+	actor.lastHitBy = nil
+	actor.pendingRoll = nil
+	actor.pendingUlt = nil
+	actor.activeSlot = 1
+end
+
+local function fightReset(...)
+	CombatService.reset()
+	for _, actor in ipairs({ ... }) do
+		resetActor(actor)
+	end
+end
+
+local function hrpPos(player)
+	return hrpOf(player).Position
+end
+
+print("=== SLOTBRAWL V2 Step 1 boot ===")
 GAME.runMain()
 GAME.step(0.2)
 GAME.step(0.2)
 
--- A. 부팅 -------------------------------------------------------------
+------------------------------------------------------------------ A. 부트 · 아바타 · 봇
 local arena = workspace:FindFirstChild("SLOTBRAWL_Arena")
-check("A1 아레나 폴더 생성", arena ~= nil)
-check("A2 바닥 파트", arena and arena:FindFirstChild("Floor") ~= nil)
-check("A3 코인 머신", arena and arena:FindFirstChild("CoinMachine") ~= nil)
-check("A4 스폰 위치", workspace:FindFirstChild("SpawnLocation") ~= nil)
-local padCount = 0
-if arena then
-	local children = arena:GetChildren()
-	for _, child in ipairs(children) do
-		if string.sub(child.Name, 1, 3) == "Pad" then
-			padCount = padCount + 1
+check("A1 FFA 즉시 부트(모드·버전·아레나)", Config.DefaultMode == "ffa" and Config.Version == "v2.0.0-step1"
+	and arena ~= nil and arena:FindFirstChild("Floor") ~= nil and ArenaBuilder.radius == 80,
+	tostring(ArenaBuilder.radius))
+
+local botNames, partsOk = {}, true
+local botModels = workspace:FindFirstChild("SLOTBRAWL_Bots")
+local sixParts = { Head = true, Torso = true, LeftArm = true, RightArm = true, LeftLeg = true, RightLeg = true }
+if botModels then
+	for _, model in ipairs(botModels:GetChildren()) do
+		table.insert(botNames, model.Name)
+		local seen = 0
+		for _, child in ipairs(model:GetChildren()) do
+			if child.IsA and child:IsA("BasePart") then
+				if sixParts[child.Name] then
+					seen = seen + 1
+				else
+					partsOk = false
+				end
+			end
+		end
+		if seen ~= 6 then
+			partsOk = false
 		end
 	end
 end
-check("A5 스폰 패드 8개", padCount == Config.Match.MaxActors, padCount)
+check("A2 인원 0명이어도 아바타 봇 6명 백필", countBots() == Config.FFA.MinActors and #botNames == 6 and partsOk,
+	string.format("bots=%d models=%d", countBots(), #botNames))
 
+local toyNames = { "Sparky", "Bolt", "Cog", "Zapp", "Tinny", "Fizz", "Gizmo" }
+local toyFound = false
+for _, inst in ipairs(workspace:GetDescendants()) do
+	if inst.Name == "Visor" or inst.Name == "Body" then
+		toyFound = true
+	end
+	for _, toy in ipairs(toyNames) do
+		if string.find(inst.Name, toy, 1, true) then
+			toyFound = true
+		end
+	end
+end
+local neutralNames = true
+for _, name in ipairs(Config.Bot.Names) do
+	if not string.match(name, "^Brawler_0%d$") then
+		neutralNames = false
+	end
+end
+check("A3 장난감 로봇 이름/바이저 부재 + 중립 봇명", not toyFound and neutralNames and botNames[1] == "Brawler_01",
+	tostring(botNames[1]))
+
+local P1 = G.ADD_PLAYER("Tester1", 1001)
+advance(0.4)
+local actor1 = Roster.actorForPlayer(P1)
+local hrp1 = hrpOf(P1)
+local planar1 = Vector3.new(hrp1.Position.X, 0, hrp1.Position.Z).Magnitude
+check("A4 접속 즉시 스폰: 안전 패드 + 초기 3슬롯 + 스폰 무적 + 본인 아바타 유지",
+	near(planar1, Config.Arena.SpawnRadius, 0.5)
+		and #actor1.slots == 3 and actor1.invulnUntil > Roster.now()
+		and P1.Character ~= nil and P1.Character:FindFirstChild("Humanoid") ~= nil and hrp1 ~= nil,
+	string.format("r=%.2f slots=%d", planar1, #actor1.slots))
+check("A5 인간 입장 시 봇 축소(총원 6 유지)", countBots() == Config.FFA.MinActors - 1 and #Roster.all() == 6, countBots())
+
+local P2 = G.ADD_PLAYER("Tester2", 1002)
+advance(0.4)
+check("A6 두 번째 인간 입장 시 봇 추가 축소", countBots() == Config.FFA.MinActors - 2 and #Roster.all() == 6, countBots())
+
+local padCount, trees, benches, pillars, rocks, walls = 0, 0, 0, 0, 0, 0
+for _, child in ipairs(arena:GetChildren()) do
+	if string.sub(child.Name, 1, 3) == "Pad" then
+		padCount = padCount + 1
+	elseif string.sub(child.Name, 1, 4) == "Wall" then
+		walls = walls + 1
+	end
+end
+local props = arena:FindFirstChild("Props")
+if props then
+	for _, child in ipairs(props:GetChildren()) do
+		if string.sub(child.Name, 1, 4) == "Tree" then
+			trees = trees + 1
+		elseif string.sub(child.Name, 1, 5) == "Bench" then
+			benches = benches + 1
+		elseif string.sub(child.Name, 1, 6) == "Pillar" then
+			pillars = pillars + 1
+		elseif string.sub(child.Name, 1, 4) == "Rock" then
+			rocks = rocks + 1
+		end
+	end
+end
+check("A7 전장: 스폰 패드 8 · 나무8/벤치6/기둥4/바위6 · 담장 개방 구간",
+	padCount == 8 and trees == 8 and benches == 6 and pillars == 4 and rocks == 6
+		and walls < 28 and walls > 18
+		and ArenaBuilder.inCliffGap(0, 80) and not ArenaBuilder.inCliffGap(80, 0),
+	string.format("pads=%d trees=%d benches=%d pillars=%d rocks=%d walls=%d", padCount, trees, benches, pillars, rocks, walls))
+
+-- 이후 전투 검증은 봇 없이(결정적으로) 진행한다
+Config.FFA.MinActors = 0
+BotService.sync(2)
+check("A8 MinActors 0 이면 봇이 전부 퇴장", countBots() == 0 and #Roster.all() == 2, countBots())
+
+local actor2 = Roster.actorForPlayer(P2)
+advance(2.0)
+SlotService.nextRollAt = Roster.now() + 1e6
+
+------------------------------------------------------------------ B. 슬롯 롤
+-- B1: 30초 경과 시 전체 자동 롤(결정적 RNG: 3슬롯 = mythic / uncommon / common)
+SlotService.rng = scripted({ 0.99, 0.0, 0.5, 0.0, 0.1, 0.0 })
+local rollsBefore = Telemetry.count("slot_roll")
+SlotService.nextRollAt = Roster.now() + Config.SlotRoll.Interval
+actor1.pityRolls, actor2.pityRolls = 0, 0
+local oldSlots = { table.unpack(actor1.slots) }
+advance(Config.SlotRoll.Interval - 0.5)
+check("B1a 30초 이전에는 롤이 일어나지 않는다", Telemetry.count("slot_roll") == rollsBefore)
+advance(1.0)
+local expectKits = { "infinite_void", "nitro_striker", "elastic_brawler" }
+check("B1b 30초 경과: 모든 전투원 3슬롯 서버 자동 재추첨 + slot_roll 계측",
+	actor1.slots[1] == expectKits[1] and actor1.slots[2] == expectKits[2] and actor1.slots[3] == expectKits[3]
+		and actor2.slots[1] == expectKits[1] and Telemetry.count("slot_roll") == rollsBefore + 2
+		and lastFire("Announce", function(p) return p.kind == "slot_roll" end) ~= nil,
+	table.concat(actor1.slots, ","))
+
+-- B2: 5초 미만 남았을 때 스폰한 플레이어는 첫 틱을 건너뛴다
+SlotService.rng = scripted({ 0.1, 0.0, 0.1, 0.0, 0.1, 0.0 })
+SlotService.nextRollAt = Roster.now() + 3
+local P3 = G.ADD_PLAYER("Tester3", 1003)
+advance(0.3)
+local actor3 = Roster.actorForPlayer(P3)
+local joinSlots = table.concat(actor3.slots, ",")
+local flagged = actor3.skipNextRoll
+advance(3.0)
+check("B2 글로벌 롤 5초 미만 잔여 스폰은 첫 틱 유예(기존 인원은 롤, 신규는 유지)",
+	flagged == true and table.concat(actor3.slots, ",") == joinSlots and actor1.slots[1] == "elastic_brawler"
+		and actor3.skipNextRoll == false,
+	joinSlots .. " -> " .. table.concat(actor3.slots, ","))
+Config.FFA.MinActors = 0
+G.REMOVE_PLAYER(P3)
+BotService.sync(2)
+SlotService.rng = nil
+SlotService.nextRollAt = Roster.now() + 1e6
+
+-- B3: 20,000회 희귀도 분포
+local counts = { common = 0, uncommon = 0, rare = 0, epic = 0, mythic = 0 }
+local N = 20000
+for _ = 1, N do
+	local _, rarity = KitTable.rollSlot()
+	counts[rarity] = counts[rarity] + 1
+end
+local function pct(id)
+	return counts[id] / N * 100
+end
+check("B3 20,000회 롤 분포 44/28/16/9/3% (±1.5%p, Mythic ±0.6%p)",
+	math.abs(pct("common") - 44) <= 1.5 and math.abs(pct("uncommon") - 28) <= 1.5
+		and math.abs(pct("rare") - 16) <= 1.5 and math.abs(pct("epic") - 9) <= 1.5
+		and math.abs(pct("mythic") - 3) <= 0.6,
+	string.format("%.2f/%.2f/%.2f/%.2f/%.2f", pct("common"), pct("uncommon"), pct("rare"), pct("epic"), pct("mythic")))
+
+local weightSum = 0
+for _, w in pairs(Config.SlotRoll.Weights) do
+	weightSum = weightSum + w
+end
+check("B3b 가중치 합 100 · Mythic ≥1 확률 8.73%", weightSum == 100
+	and near((1 - (1 - Config.SlotRoll.Weights.mythic / 100) ^ 3) * 100, 8.73, 0.01))
+
+-- B4: 10연속 비-Epic+ 후 다음 롤 3번 슬롯 Epic+ 확정
+actor1.pityRolls = 0
+local noEpic = scripted({ 0.1, 0.0 }) -- 항상 common
+SlotService.rng = noEpic
+for _ = 1, Config.SlotRoll.PityRolls do
+	SlotService.rollActor(actor1, "test")
+end
+local pityBefore = actor1.pityRolls
+SlotService.rng = scripted({ 0.1, 0.0, 0.1, 0.0, 0.5, 0.0 })
+local pityTelemetry = Telemetry.count("slot_roll")
+SlotService.rollActor(actor1, "test")
+local pityEntry = Telemetry.last("slot_roll")
+local epicOrMythic = actor1.slotRarities[3] == "epic" or actor1.slotRarities[3] == "mythic"
+local allPity = true
+for _ = 1, 500 do
+	local _, rarities, triggered = KitTable.rollSlots(Config.SlotRoll.PityRolls)
+	if not (triggered and (rarities[3] == "epic" or rarities[3] == "mythic")) then
+		allPity = false
+	end
+end
+check("B4 10롤 연속 비-Epic+ → 11번째 롤 3번 슬롯 Epic/Mythic 확정(천장) 후 카운터 리셋",
+	pityBefore == 10 and epicOrMythic and pityEntry.data.pityTriggered == true and actor1.pityRolls == 0
+		and allPity and Telemetry.count("slot_roll") == pityTelemetry + 1,
+	string.format("pity=%d slot3=%s", pityBefore, tostring(actor1.slotRarities[3])))
+SlotService.rng = nil
+
+-- B5/B6: 페어 / 트리플 시너지
+local pairDmg, pairCd = KitTable.modsFor({ "elastic_brawler", "elastic_brawler", "nitro_striker" }, "elastic_brawler")
+local plainDmg, plainCd = KitTable.modsFor({ "elastic_brawler", "nitro_striker", "thunder_flash" }, "elastic_brawler")
+local tripDmg, tripCd = KitTable.modsFor({ "elastic_brawler", "elastic_brawler", "elastic_brawler" }, "elastic_brawler")
+place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+
+fightReset(actor1, actor2)
+setSlots(actor1, "elastic_brawler", "elastic_brawler", "nitro_striker")
+CombatService.attack(actor1)
+local pairHit = 100 - actor2.hp
+CombatService.skill(actor1)
+local pairSkillCd = actor1.skillReadyAt[1] - Roster.now()
+advance(0.5)
+check("B5 페어(x2): 대미지 +15% (M1 5→6) · 스킬 쿨다운 -15% (7.0→5.95)",
+	near(pairDmg, 1.15) and near(pairCd, 0.85) and plainDmg == 1 and plainCd == 1 and pairHit == 6
+		and near(pairSkillCd, 7.0 * 0.85, 0.02) and actor1.synergy.kind == "pair",
+	string.format("hit=%d cd=%.2f", pairHit, pairSkillCd))
+
+fightReset(actor1, actor2)
+SlotService.rng = scripted({ 0.1, 0.0 }) -- 3슬롯 모두 common → elastic_brawler
+local jackpotAnnounces = fireCount("Announce", function(p) return p.kind == "jackpot" end)
+SlotService.rollActor(actor1, "test")
+SlotService.rng = nil
+CombatService.attack(actor1)
+local tripleHit = 100 - actor2.hp
+check("B6 트리플(x3 JACKPOT): 대미지 +30% · CD -25% · 즉시 궁 100 · 전체 배너",
+	near(tripDmg, 1.30) and near(tripCd, 0.75) and actor1.synergy.kind == "triple" and actor1.ultGauge >= 100
+		and fireCount("Announce", function(p) return p.kind == "jackpot" end) == jackpotAnnounces + 1
+		and tripleHit == 7,
+	string.format("gauge=%.1f hit=%d", actor1.ultGauge, tripleHit))
+
+-- B7: 슬롯 전환 + 스왑 쿨다운
+fightReset(actor1, actor2)
+setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+local ok2 = SlotService.switchSlot(actor1, 2)
+local okFast, reasonFast = SlotService.switchSlot(actor1, 3)
+local okBad = SlotService.switchSlot(actor1, 4)
+advance(0.2)
+local ok3 = SlotService.switchSlot(actor1, 3)
+SlotService.switchSlot(actor1, 1)
+advance(0.2)
+G.SET_LOCAL_PLAYER(P1)
+Net.get("Action"):FireServer("slot", 2)
+check("B7 슬롯 1/2/3 전환 · 0.15초 스왑 쿨다운 · 범위 밖 거부 · Action(slot) 라우팅",
+	ok2 == true and okFast == false and reasonFast == "cooldown" and okBad == false
+		and ok3 == true and actor1.activeSlot == 2,
+	string.format("active=%s", tostring(actor1.activeSlot)))
+
+-- B8: 슬롯별 독립 스킬 쿨다운
+fightReset(actor1, actor2)
+setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+place(P2, Vector3.new(0, 3, 12), Vector3.new(0, 3, 0))
+local used1 = CombatService.skill(actor1)
+local again1 = CombatService.skill(actor1)
+advance(0.2)
+SlotService.switchSlot(actor1, 2)
+local used2 = CombatService.skill(actor1)
+check("B8 슬롯1 스킬 쿨다운 중에도 슬롯2 스킬은 독립 쿨다운으로 즉시 사용",
+	used1 == true and again1 == false and used2 == true
+		and actor1.skillReadyAt[1] > Roster.now() and actor1.skillReadyAt[2] > Roster.now() and actor1.skillReadyAt[3] == 0)
+advance(1.0)
+
+------------------------------------------------------------------ C. 전투 기본기 · 5키트
+local KITS = { "elastic_brawler", "nitro_striker", "thunder_flash", "saw_fiend", "infinite_void" }
+local OTHER = {
+	elastic_brawler = { "nitro_striker", "thunder_flash" },
+	nitro_striker = { "elastic_brawler", "thunder_flash" },
+	thunder_flash = { "elastic_brawler", "nitro_striker" },
+	saw_fiend = { "elastic_brawler", "nitro_striker" },
+	infinite_void = { "elastic_brawler", "nitro_striker" },
+}
+local function equip(actor, kitId)
+	setSlots(actor, kitId, OTHER[kitId][1], OTHER[kitId][2])
+end
+
+local function setup(kitId, distance)
+	fightReset(actor1, actor2)
+	equip(actor1, kitId)
+	place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+	place(P2, Vector3.new(0, 3, distance or 6), Vector3.new(0, 3, 0))
+end
+
+-- C1: M1 4연타 + 4타 넉백
+setup("elastic_brawler", 6)
+local hpSeq = {}
+for i = 1, 4 do
+	CombatService.attack(actor1)
+	table.insert(hpSeq, actor2.hp)
+	advance(0.35)
+end
+local finisherFx = lastFire("Fx", function(p) return p.kind == "hit" and p.finisher == true end)
+local victimVel = hrpOf(P2).AssemblyLinearVelocity
+check("C1 M1 4연타 5/5/6/10(총 26) + 4타 피니셔 넉백 52",
+	hpSeq[1] == 95 and hpSeq[2] == 90 and hpSeq[3] == 84 and hpSeq[4] == 74
+		and finisherFx ~= nil and finisherFx.tier == "heavy" and near(victimVel.Z, 52, 0.5),
+	table.concat(hpSeq, ","))
+advance(1.0)
+
+-- C2: M1 키트별 총 대미지
+local m1Totals, m1Ok = {}, true
+local expectTotal = { elastic_brawler = 26, nitro_striker = 28, thunder_flash = 30, saw_fiend = 32, infinite_void = 35 }
+for _, kitId in ipairs(KITS) do
+	setup(kitId, 6)
+	for _ = 1, 4 do
+		CombatService.attack(actor1)
+		advance(0.35)
+	end
+	local dealt = 100 - actor2.hp
+	m1Totals[kitId] = dealt
+	if dealt ~= expectTotal[kitId] then
+		m1Ok = false
+	end
+end
+check("C2 대표 5키트 M1 4타 합계 26/28/30/32/35", m1Ok,
+	string.format("%s", table.concat((function()
+		local out = {}
+		for _, k in ipairs(KITS) do
+			table.insert(out, k .. "=" .. tostring(m1Totals[k]))
+		end
+		return out
+	end)(), " ")))
+
+-- C3: 일반 가드 85% 경감 (퍼펙트 창 이후)
+setup("elastic_brawler", 6)
+CombatService.guard(actor2, true)
+advance(0.5)
+CombatService.attack(actor1)
+local guardedLoss = 100 - actor2.hp
+check("C3 일반 가드: 정면 M1 피해 85% 경감(5 → 1)", guardedLoss == 1 and Config.Combat.GuardDamageMul == 0.15, guardedLoss)
+advance(0.5)
+
+-- C4: 퍼펙트 블록
+setup("elastic_brawler", 6)
+local gaugeBefore = actor2.ultGauge
+CombatService.guard(actor2, true)
+local nowPerfect = Roster.now()
+CombatService.attack(actor1)
+check("C4 퍼펙트 블록(0.25초 이내): 피해 0 · 공격자 0.7초 경직 · 방어자 궁 +18",
+	actor2.hp == 100 and near(actor1.stunUntil - nowPerfect, 0.7, 0.02)
+		and near(actor2.ultGauge - gaugeBefore, 18, 0.1)
+		and lastFire("Fx", function(p) return p.kind == "perfect" end) ~= nil,
+	string.format("hp=%d stun=%.2f gauge=%.1f", actor2.hp, actor1.stunUntil - nowPerfect, actor2.ultGauge - gaugeBefore))
+advance(1.0)
+
+-- C5: 대시 0.25초 무적 + 2.5초 쿨다운
+setup("elastic_brawler", 6)
+local nowDash = Roster.now()
+local dashOk = CombatService.dash(actor1, { 0, 0, 1 })
+local invulnLeft = actor1.invulnUntil - nowDash
+local dashAgain = CombatService.dash(actor1, { 0, 0, 1 })
+local dashDamage = CombatService.damage(actor2, actor1, 10, { kind = "m1" })
+advance(2.6)
+local dashLater = CombatService.dash(actor1, { 0, 0, 1 })
+check("C5 방향 대시: 0.25초 무적(피격 miss) · 2.5초 쿨다운 · 쿨 후 재사용",
+	dashOk == true and near(invulnLeft, 0.25, 0.02) and dashAgain == false and dashDamage == "miss"
+		and actor1.hp == 100 and dashLater == true and near(Config.Combat.DashCooldown, 2.5))
+
+-- C6: elastic_brawler WHIP SHOT (원거리 펀치 22)
+setup("elastic_brawler", 18)
+CombatService.skill(actor1)
+advance(0.3)
+local whipHit = 100 - actor2.hp
+local whipCd = actor1.skillReadyAt[1] - Roster.now()
+local whipAgain = CombatService.skill(actor1)
+setup("elastic_brawler", 25)
+CombatService.skill(actor1)
+advance(0.3)
+check("C6 elastic_brawler WHIP SHOT: 18스터드 적중 18 · CD 7.0 · 쿨 중 재사용 거부 · 22 밖은 빗나감",
+	whipHit == 18 and whipCd > 6.5 and whipAgain == false and actor2.hp == 100,
+	string.format("hit=%d cd=%.2f", whipHit, whipCd))
+
+-- C7: nitro_striker JET DETONATION (돌진 폭파 + 가드 브레이크)
+setup("nitro_striker", 22)
+CombatService.guard(actor2, true)
+advance(0.4)
+CombatService.skill(actor1)
+advance(0.9)
+local nitroLoss = 100 - actor2.hp
+check("C7 nitro_striker JET DETONATION: 폭발 반경 9 적중 20 · 가드 브레이크(가드 해제 + 경감 없음)",
+	nitroLoss == 20 and actor2.guardUntil == 0 and lastFire("Fx", function(p) return p.kind == "blast" end) ~= nil,
+	nitroLoss)
+
+-- C8: thunder_flash BOLT DRAW (28스터드 직선 베기)
+setup("thunder_flash", 25)
+CombatService.skill(actor1)
+advance(0.4)
+local boltLoss = 100 - actor2.hp
+local boltPos = hrpPos(P1)
+check("C8 thunder_flash BOLT DRAW: 25스터드 직선 적중 22 · 시전자는 끝점(28)으로 이동",
+	boltLoss == 22 and near(boltPos.Z, 28, 0.5), string.format("loss=%d z=%.2f", boltLoss, boltPos.Z))
+
+-- C9: saw_fiend RIPCORD HOOK (끌기 + 가드 브레이크)
+setup("saw_fiend", 18)
+CombatService.guard(actor2, true)
+advance(0.4)
+CombatService.skill(actor1)
+advance(0.4)
+local sawLoss = 100 - actor2.hp
+local pulledZ = hrpPos(P2).Z
+check("C9 saw_fiend RIPCORD HOOK: 18스터드 대상을 눈앞(4)으로 끌어옴 · 24 · 가드 브레이크",
+	sawLoss == 24 and near(pulledZ, 4, 0.5) and actor2.guardUntil == 0, string.format("loss=%d z=%.2f", sawLoss, pulledZ))
+
+-- C10: infinite_void CRIMSON REPULSE (반발탄 + 가드 브레이크)
+setup("infinite_void", 20)
+CombatService.guard(actor2, true)
+advance(0.4)
+CombatService.skill(actor1)
+advance(0.5)
+local voidLoss = 100 - actor2.hp
+local voidVel = hrpOf(P2).AssemblyLinearVelocity
+check("C10 infinite_void CRIMSON REPULSE: 20스터드 적중 26 · 가드 브레이크 · 넉백 58",
+	voidLoss == 26 and actor2.guardUntil == 0 and near(voidVel.Z, 58, 0.5),
+	string.format("loss=%d vz=%.1f", voidLoss, voidVel.Z))
+
+-- C11: 스킬 CD 5종 + 가드 브레이크 속성
+local cdOk = true
+local expectCd = { elastic_brawler = 7.0, nitro_striker = 7.5, thunder_flash = 7.5, saw_fiend = 8.0, infinite_void = 8.5 }
+local expectGb = { elastic_brawler = false, nitro_striker = true, thunder_flash = false, saw_fiend = true, infinite_void = true }
+for _, kitId in ipairs(KITS) do
+	local skill = KitTable.get(kitId).skill
+	if skill.cd ~= expectCd[kitId] or skill.guardBreak ~= expectGb[kitId] then
+		cdOk = false
+	end
+end
+check("C11 5키트 스킬 CD 7.0/7.5/7.5/8.0/8.5 · GB false/true/false/true/true", cdOk)
+
+------------------------------------------------------------------ D. 궁극기 컷씬
+-- D1: 게이지 100 미만 거부
+setup("elastic_brawler", 8)
+actor1.ultGauge = 99
+local before = fireCount("Cutscene")
+local rejected, rejectReason = CombatService.ult(actor1)
+check("D1 궁극기 게이지 100 미만 거부(컷씬 미발행)", rejected == false and rejectReason == "gauge"
+	and fireCount("Cutscene") == before and actor1.ultGauge == 99)
+
+-- D2: 포착 대상 없음 → 게이지 유지
+setup("elastic_brawler", 40)
+actor1.ultGauge = 100
+local noTarget, noTargetReason = CombatService.ult(actor1)
+check("D2 그랩형 궁극기 포착 대상 없음 → 거부, 게이지 보존", noTarget == false and noTargetReason == "no_target"
+	and actor1.ultGauge == 100)
+
+-- D3: 5키트 각각 궁극기 시전 + Cutscene 이벤트
+local expectUlt = {
+	elastic_brawler = { damage = 46, duration = 2.2, impact = 1.85 },
+	nitro_striker = { damage = 50, duration = 2.3, impact = 1.95 },
+	thunder_flash = { damage = 54, duration = 2.4, impact = 2.05 },
+	saw_fiend = { damage = 58, duration = 2.5, impact = 2.10 },
+	infinite_void = { damage = 62, duration = 2.8, impact = 2.30 },
+}
+local castOk, impactOk, early = true, true, true
+local castDetail = ""
+for _, kitId in ipairs(KITS) do
+	setup(kitId, 8)
+	actor1.ultGauge = 100
+	local cutscenes = fireCount("Cutscene")
+	local startedAt = Roster.now()
+	local ok = CombatService.ult(actor1)
+	local payload = lastFire("Cutscene", function(p) return p.kitId == kitId end)
+	local want = expectUlt[kitId]
+	if not (ok and fireCount("Cutscene") == cutscenes + 1 and payload and near(payload.duration, want.duration)
+		and near(payload.impactTime, want.impact) and actor1.ultGauge == 0
+		and near(actor1.cutsceneUntil - startedAt, want.duration, 0.02)) then
+		castOk = false
+		castDetail = castDetail .. kitId .. " "
+	end
+	-- impactTime 전: 피해 0
+	advance(want.impact - 0.2)
+	if actor2.hp ~= 100 then
+		early = false
+	end
+	advance(0.4)
+	if 100 - actor2.hp ~= want.damage then
+		impactOk = false
+		castDetail = castDetail .. string.format("%s dmg=%d ", kitId, 100 - actor2.hp)
+	end
+	advance(want.duration - want.impact + 0.5)
+end
+check("D3 5키트 궁극기 시전: 게이지 소모 · Cutscene 발행(duration/impactTime) · 컷씬 잠금", castOk, castDetail)
+check("D4 impactTime 도달 전 피해 0", early)
+check("D5 impactTime 이후 정확히 ult.damage(46/50/54/58/62) 적용(서버 권위)", impactOk, castDetail)
+
+-- D6: 컷씬 중 외부 타격 무적 + 슬롯 전환 차단
+setup("thunder_flash", 8)
+local P3b = G.ADD_PLAYER("Tester3", 1003)
+advance(2.0)
+local actor3b = Roster.actorForPlayer(P3b)
+resetActor(actor3b)
+place(P3b, Vector3.new(0, 3, -6), Vector3.new(0, 3, 0))
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+advance(0.3)
+local outsider = CombatService.attack(actor3b)
+local hpAfterOutsider = actor1.hp
+local victimHit = CombatService.damage(actor3b, actor2, 10, { kind = "m1" })
+local switched, switchReason = SlotService.switchSlot(actor1, 2)
+check("D6 컷씬 중 시전자/그랩 피격자 외부 타격 무적 + 슬롯 전환 차단",
+	outsider ~= nil and hpAfterOutsider == 100 and victimHit == "miss" and actor2.hp == 100
+		and switched == false and switchReason == "cutscene" and CombatService.canAct(actor1) == false)
+advance(3.0)
+
+-- D7: 컷씬 중 30초 롤 → pendingRoll 예약 후 종료 시 반영
+setup("elastic_brawler", 8)
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+local slotsBeforeRoll = table.concat(actor1.slots, ",")
+SlotService.rng = scripted({ 0.99, 0.0, 0.99, 0.0, 0.99, 0.0 }) -- 3슬롯 모두 mythic
+SlotService.nextRollAt = Roster.now() + 0.3
+advance(0.8)
+local reserved = actor1.pendingRoll ~= nil and table.concat(actor1.slots, ",") == slotsBeforeRoll
+advance(2.2)
+SlotService.rng = nil
+SlotService.nextRollAt = Roster.now() + 1e6
+check("D7 컷씬 중 30초 롤은 pendingRoll 로 예약, 컷씬 종료 후 반영",
+	reserved and actor1.pendingRoll == nil and actor1.slots[1] == "infinite_void" and actor1.synergy.kind == "triple",
+	table.concat(actor1.slots, ","))
+advance(1.0)
+
+-- D8: 빔형 궁극기 다중 적중 + 계측
+setup("infinite_void", 15)
+place(P3b, Vector3.new(0, 3, 26), Vector3.new(0, 3, 0))
+resetActor(actor3b)
+actor1.ultGauge = 100
+local ultTelemetry = Telemetry.count("ult_cast")
+CombatService.ult(actor1)
+advance(2.5)
+local ultEntry = Telemetry.last("ult_cast")
+check("D8 infinite_void 빔: 직선상 2명 모두 62 · ult_cast(hitCount=2) 계측",
+	actor2.hp == 38 and actor3b.hp == 38 and Telemetry.count("ult_cast") == ultTelemetry + 1
+		and ultEntry.data.hitCount == 2 and ultEntry.data.kitId == "infinite_void" and ultEntry.data.userId == 1001,
+	string.format("%d %d", actor2.hp, actor3b.hp))
+advance(2.0)
+G.REMOVE_PLAYER(P3b)
+BotService.sync(2)
+
+------------------------------------------------------------------ E. KO · 리스폰 · 계측 · 보존
+-- E1: HP 0 KO 보상
+setup("elastic_brawler", 6)
+actor1.hp = 60
+actor1.ultGauge = 0
+actor2.hp = 3
+actor2.streak = 4
+local koBefore = actor1.ko
+actor1.streak = 0
+CombatService.attack(actor1)
+check("E1 HP 0 KO: 어태커 ko+1 · streak+1 · HP+25 · 궁 +25 / 피해자 streak 0",
+	actor2.alive == false and actor1.ko == koBefore + 1 and actor1.streak == 1 and actor1.hp == 85
+		and actor1.ultGauge >= 25 and actor2.streak == 0 and actor2.hp == 0
+		and lastFire("Fx", function(p) return p.kind == "ko" end) ~= nil,
+	string.format("ko=%d hp=%d gauge=%.1f", actor1.ko, actor1.hp, actor1.ultGauge))
+
+-- E2: 2.5초 후 가장 먼 패드로 리스폰 + 무적 + 슬롯/궁 유지
+local slotsAtKo = table.concat(actor2.slots, ",")
+local gaugeAtKo = actor2.ultGauge
+advance(2.0)
+local stillDead = actor2.alive == false
+advance(0.7)
+local respawnPos = hrpPos(P2)
+local aPos = hrpPos(P1)
+local bestPadDist = 0
+for i = 1, Config.Arena.SpawnPads do
+	local pad = ArenaBuilder.ffaPadPosition(i)
+	bestPadDist = math.max(bestPadDist, Vector3.new(pad.X - aPos.X, 0, pad.Z - aPos.Z).Magnitude)
+end
+local respawnDist = Vector3.new(respawnPos.X - aPos.X, 0, respawnPos.Z - aPos.Z).Magnitude
+check("E2 KO 2.5초 후 가장 먼 안전 패드 리스폰: HP 100 · 1.5초 무적",
+	stillDead and actor2.alive and actor2.hp == 100 and actor2.invulnUntil > Roster.now()
+		and respawnDist >= bestPadDist - 0.5 and near(Vector3.new(respawnPos.X, 0, respawnPos.Z).Magnitude, 46, 0.5),
+	string.format("dist=%.1f best=%.1f", respawnDist, bestPadDist))
+check("E3 리스폰 후 3슬롯과 궁극기 게이지 유지(30초 롤 주기에만 슬롯 교체)",
+	table.concat(actor2.slots, ",") == slotsAtKo and actor2.ultGauge >= gaugeAtKo - 0.01)
+local spawnProtected = CombatService.damage(actor1, actor2, 10, { kind = "m1" })
+check("E4 리스폰 직후 스폰 무적: 피격 miss", spawnProtected == "miss" and actor2.hp == 100)
+advance(2.0)
+
+-- E5: 낙하(VoidY) KO + 마지막 타격자 귀속(6초 창)
+fightReset(actor1, actor2)
+actor1.ko, actor1.streak = 0, 0
+place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+equip(actor1, "elastic_brawler")
+CombatService.attack(actor1)
+advance(0.3)
+hrpOf(P2).CFrame = CFrame.new(70, Config.Arena.VoidY - 10, 0)
+advance(0.3)
+local voidKillerCredit = actor1.ko == 1 and actor1.streak == 1 and actor2.alive == false
+local koEntry = Telemetry.last("ko_event")
+advance(3.0)
+-- 6초가 지난 낙하는 귀속 없음
+fightReset(actor1, actor2)
+actor1.ko = 0
+actor2.lastHitBy = actor1.id
+actor2.lastHitAt = Roster.now() - (Config.FFA.KoAssistWindow + 1)
+place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+hrpOf(P2).CFrame = CFrame.new(70, Config.Arena.VoidY - 10, 0)
+advance(0.3)
+check("E5 낙하(VoidY=-30) KO: 6초 이내 마지막 타격자에게 귀속, 이후엔 귀속 없음",
+	voidKillerCredit and koEntry.data.reason == "void" and actor1.ko == 0 and actor2.alive == false,
+	string.format("credit=%s ko=%d", tostring(voidKillerCredit), actor1.ko))
+advance(3.0)
+
+-- E6: 컷씬 도중 사망 → Cutscene abort 발행 · 임팩트 판정 취소
+setup("elastic_brawler", 8)
+resetActor(actor2)
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+local hpBeforeAbort = actor2.hp
+local abortsBefore = fireCount("Cutscene", function(p) return p.abort == true and p.casterId == actor1.id end)
+advance(0.3)
+hrpOf(P1).CFrame = CFrame.new(70, Config.Arena.VoidY - 10, 0)
+advance(0.3)
+advance(2.5)
+check("E6 컷씬 도중 시전자 사망: Cutscene abort 발행 · 예약 임팩트 판정 취소",
+	fireCount("Cutscene", function(p) return p.abort == true and p.casterId == actor1.id end) == abortsBefore + 1
+		and actor2.hp == hpBeforeAbort and actor1.pendingUlt == nil)
+advance(3.0)
+
+-- E7: HUD 스냅샷(5Hz State)
+fightReset(actor1, actor2)
+actor1.alive = true
+place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+G.FIRE_LOG = {}
+advance(1.0)
+local state = lastFire("State", function(p) return p.me ~= nil end)
+local stateCount = fireCount("State")
+check("E7 5Hz HUD 스냅샷: HP/궁/슬롯/쿨다운/KO/롤 타이머 포함",
+	state ~= nil and state.me.hp ~= nil and state.me.ultGauge ~= nil and #state.me.slots == 3
+		and #state.me.skillCd == 3 and state.me.ko ~= nil and state.rollIn ~= nil and state.mode == "ffa"
+		and stateCount >= 8 and stateCount <= 12,
+	string.format("states=%d", stateCount))
+
+-- E8: 계측 4종
+check("E8 텔레메트리 4종 기록(ffa_join / slot_roll / ult_cast / ko_event)",
+	Telemetry.count("ffa_join") >= 3 and Telemetry.count("slot_roll") >= 1 and Telemetry.count("ult_cast") >= 1
+		and Telemetry.count("ko_event") >= 1 and Telemetry.last("ffa_join").data.userId ~= nil
+		and Telemetry.last("ko_event").data.victimId ~= nil)
+
+-- E9: Step 3 보존 모듈 + Net 원격
+local preserved = { "MatchService", "CoinService", "EventService", "SpinService" }
+local preservedOk, preservedDetail = true, ""
+for _, name in ipairs(preserved) do
+	local ok, module = pcall(require, ServerFolder[name])
+	if not ok or type(module) ~= "table" then
+		preservedOk = false
+		preservedDetail = preservedDetail .. name .. " "
+	end
+end
+local spinTableOk = pcall(require, RS.Shared.SpinTable)
 local remotesFolder = RS:FindFirstChild("Remotes")
-check("A6 Remotes 폴더", remotesFolder ~= nil)
 local allRemotes = true
-for _, name in ipairs(Net.NAMES) do
+for _, name in ipairs({ "Action", "State", "Spin", "Fx", "Announce", "Cutscene" }) do
 	if not (remotesFolder and remotesFolder:FindFirstChild(name)) then
 		allRemotes = false
 	end
 end
-check("A7 원격 이벤트 5종", allRemotes)
-check("A8 초기 페이즈 lobby", MatchService.phase == "lobby", MatchService.phase)
+check("E9 Step 3 서바이벌 모듈 require 무손상 + 원격 이벤트 6종(Cutscene 포함)",
+	preservedOk and spinTableOk and allRemotes and #Net.NAMES == 6, preservedDetail)
 
--- 참가자 -------------------------------------------------------------
-local p1 = G.ADD_PLAYER("Tester1", 1001)
-local p2 = G.ADD_PLAYER("Tester2", 1002)
-GAME.step(0.1)
-GAME.step(0.6) -- 캐릭터 스폰 지연(0.15s) 텔레포트를 먼저 흘려보낸다
+-- E10: 클라이언트 입력은 요청일 뿐 — 서버 검증 통과 못 하면 효과 없음
+fightReset(actor1, actor2)
+place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+place(P2, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+equip(actor1, "elastic_brawler")
+G.SET_LOCAL_PLAYER(P1)
+local hpBeforeRemote = actor2.hp
+advance(0.1)
+Net.get("Action"):FireServer("attack")
+advance(0.1)
+Net.get("Action"):FireServer("ult") -- 게이지 0: 서버가 거부
+Net.get("Action"):FireServer("coins", 9999) -- 알 수 없는 동작: 무시
+advance(0.1)
+check("E10 Action 라우팅: attack 은 서버 판정으로 적중, 게이지 없는 ult/미정의 동작은 무효",
+	actor2.hp == hpBeforeRemote - 5 and actor1.cutsceneUntil <= Roster.now())
 
-local a1 = Roster.actorForPlayer(p1)
-local a2 = Roster.actorForPlayer(p2)
-check("A9 플레이어 명부 등록", a1 ~= nil and a2 ~= nil)
-check("A10 시작 코인 0", a1 and a1.coin == 0, a1 and a1.coin)
+------------------------------------------------------------------ F. 블라인드 리뷰 수정 회귀
+G.SET_LOCAL_PLAYER(P1)
+-- F1: 가드 스팸으로 퍼펙트 창을 유지할 수 없다
+setup("elastic_brawler", 6)
+CombatService.guard(actor2, true)
+local firstStart = actor2.guardStart
+advance(0.4)
+local againOk = CombatService.guard(actor2, true)
+local startKept = actor2.guardStart == firstStart
+CombatService.attack(actor1)
+local spamLoss = 100 - actor2.hp
+check("F1 이미 가드 중 재입력은 guardStart 를 갱신하지 않음 → 0.25초 이후엔 퍼펙트 아님(5 → 1 경감)",
+	againOk == true and startKept and spamLoss == 1 and actor1.stunUntil <= Roster.now(), string.format("loss=%d", spamLoss))
+advance(0.6)
 
--- B. 코인 -------------------------------------------------------------
-local startCoin = a1.coin
-place(p1, Vector3.new(10, 3, 10))
-CoinService.spawnAt(Vector3.new(10, 1.6, 10), 1, 30, "field")
-CoinService.update(0.05)
-check("B1 필드 코인 줍기", a1.coin == startCoin + 1, a1.coin)
-check("B2 줍기 스핀 충전", a1.gauge >= Config.Coin.SpinChargeOnPickup - 0.001, a1.gauge)
+-- F2: 가드를 놓은 직후 재가드는 GuardCooldown 동안 서버가 거부
+setup("elastic_brawler", 6)
+CombatService.guard(actor2, true)
+advance(0.1)
+CombatService.guard(actor2, false)
+local reOk, reReason = CombatService.guard(actor2, true)
+advance(Config.Combat.GuardCooldown + 0.05)
+local laterOk = CombatService.guard(actor2, true)
+check("F2 가드 해제 직후 재가드 거부(cooldown) · GuardCooldown 이후 허용 · Config 값 존재",
+	reOk == false and reReason == "cooldown" and laterOk == true and Config.Combat.GuardCooldown > 0.3)
+advance(0.5)
 
-a1.coin = 0
-place(p1, Vector3.new(0, 3, 0))
-CoinService.update(1.05)
-check("B3 중앙 머신 +1/s", a1.coin >= 1, a1.coin)
-place(p1, Vector3.new(30, 3, 30))
-CoinService.update(0.5)
-local machineCoins = a1.coin
-CoinService.update(1.2)
-check("B4 머신 밖에서는 보너스 없음", a1.coin == machineCoins, a1.coin)
+-- F3: 그랩 컷씬 양방향 해제(시전자 사망 → 피격자 해제)
+setup("elastic_brawler", 8)
+hrpOf(P2).AssemblyLinearVelocity = Vector3.new(60, 0, 0)
+hrpOf(P1).AssemblyLinearVelocity = Vector3.new(-40, 0, 0)
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+local frozen = hrpOf(P2).AssemblyLinearVelocity.Magnitude < 0.01 and hrpOf(P1).AssemblyLinearVelocity.Magnitude < 0.01
+local linked = actor1.cutscenePartner == actor2 and actor2.cutscenePartner == actor1
+advance(0.3)
+local abortCount = fireCount("Cutscene", function(p) return p.abort == true end)
+CombatService.ko(actor1, nil, "test")
+local released = actor2.cutsceneUntil == 0 and actor2.invulnUntil <= Roster.now() and actor2.cutscenePartner == nil
+local abortPayload = lastFire("Cutscene", function(p) return p.abort == true end)
+check("F3 컷씬 진입 시 양쪽 속도 0 고정 + 파트너 양방향 연결",
+	frozen and linked)
+check("F4 시전자 사망: 그랩 피격자 cutsceneUntil/invulnUntil 즉시 해제 + abort(casterId=시전자, victimId=피격자)",
+	released and fireCount("Cutscene", function(p) return p.abort == true end) == abortCount + 1
+		and abortPayload.casterId == actor1.id and abortPayload.victimId == actor2.id)
+advance(3.0)
 
-a1.coin = 10
-place(p1, Vector3.new(10, -30, 10))
+-- F5: 그랩 피격자 사망 → 시전자 해제 + abort 가 시전자 id 로 발행
+setup("elastic_brawler", 8)
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+advance(0.3)
+CombatService.ko(actor2, nil, "test")
+local casterFreed = actor1.cutsceneUntil == 0 and actor1.invulnUntil <= Roster.now()
+local abort2 = lastFire("Cutscene", function(p) return p.abort == true end)
+check("F5 피격자 사망: 시전자 컷씬/무적 해제 · abort.casterId 는 시전자 id(시전자 클라 카메라 복원)",
+	casterFreed and abort2.casterId == actor1.id and abort2.victimId == actor2.id)
+advance(3.0)
+
+-- F6: 컷씬 중 퇴장 → 상대 해제 + abort
+local P4 = G.ADD_PLAYER("Tester4", 1004)
+advance(0.5)
+local actor4 = Roster.actorForPlayer(P4)
+setup("elastic_brawler", 8)
+resetActor(actor4)
+place(P4, Vector3.new(0, 3, -40), Vector3.new(0, 3, 0))
+actor1.ultGauge = 100
+CombatService.ult(actor1)
 advance(0.2)
-check("B5 낙하 패널티 -3", a1.coin == 10 - Config.Combat.VoidPenalty, a1.coin)
-check("B6 낙하 후 복귀", Roster.position(a1).Y > Config.Arena.VoidY + 2, Roster.position(a1).Y)
+local abortsBeforeLeave = fireCount("Cutscene", function(p) return p.abort == true end)
+G.REMOVE_PLAYER(P1)
+local freedOnLeave = actor2.cutsceneUntil == 0
+check("F6 시전자 컷씬 중 퇴장: 상대 즉시 해제 + abort 발행", freedOnLeave
+	and fireCount("Cutscene", function(p) return p.abort == true end) == abortsBeforeLeave + 1)
+G.REMOVE_PLAYER(P4)
+Config.FFA.MinActors = 0
+BotService.sync(1)
+P1 = G.ADD_PLAYER("Tester1", 1001)
+advance(0.5)
+actor1 = Roster.actorForPlayer(P1)
+G.SET_LOCAL_PLAYER(P1)
+SlotService.nextRollAt = Roster.now() + 1e6
+place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
 
--- C. 전투 -------------------------------------------------------------
-Roster.clearBots()
-place(p2, Vector3.new(-34, 3, -34)) -- 두 번째 플레이어를 사거리 밖으로
-local dummy = Roster.addBot("Dummy")
-dummy.bot.pos = Vector3.new(10, Config.Arena.FloorY + 1.6, 10)
-Roster.setCoin(dummy, 20)
-a1.coin = 5
-a1.gauge = 0
-a1.alive = true
-place(p1, Vector3.new(10, 3, 16), Vector3.new(10, 3, 10))
-GAME.step(0.4)
-a1.attackReadyAt = 0
-a1.stunUntil = 0
+-- F7: Reset Character (Humanoid.Died) → KO 귀속
+setup("elastic_brawler", 6)
+actor2.lastHitBy = actor1.id
+actor2.lastHitAt = Roster.now()
+actor1.ko, actor1.streak = 0, 0
+local humanoid2 = P2.Character:FindFirstChild("Humanoid")
+humanoid2.Died:Fire()
+check("F7 Humanoid.Died(Reset Character) 서버 훅: 최근 타격자에게 KO·스트릭 귀속, 사망자 streak 0",
+	actor2.alive == false and actor1.ko == 1 and actor1.streak == 1 and actor2.streak == 0
+		and Telemetry.last("ko_event").data.reason == "reset")
+G.RESPAWN_PLAYER(P2)
+advance(0.4)
+check("F8 새 캐릭터(리스폰) 시 lastHitBy 초기화", actor2.lastHitBy == nil and actor2.alive == true)
+advance(1.5)
 
-local ok, amount = CombatService.attack(a1)
-check("C1 공격 성공", ok == true, tostring(ok))
-check("C2 코인 강탈 2 (20의 10%, 최소1 최대3)", amount == 2, amount)
-check("C3 피해자 코인 감소", dummy.coin == 18, dummy.coin)
-check("C4 공격자 코인 증가", a1.coin == 7, a1.coin)
-check("C5 공격 게이지 +6", a1.gauge >= Config.Spin.Charge.hit - 0.001, a1.gauge)
-check("C6 피해자 게이지 +4", dummy.gauge >= Config.Spin.Charge.victim - 0.001, dummy.gauge)
-
-local again = CombatService.attack(a1)
-check("C7 쿨다운 중 공격 거부", again == false, tostring(again))
-
-GAME.step(0.4)
-local before = dummy.coin
-local ok2, amt2 = CombatService.attack(a1)
-check("C8 두 번째 타격", ok2 == true and a1.combo == 2, a1.combo)
-GAME.step(0.4)
-local ok3 = CombatService.attack(a1)
-check("C9 세 번째 타격 = 넉백", ok3 == true and a1.combo == 3, a1.combo)
-
--- 퍼펙트 가드 ---------------------------------------------------------
-dummy.bot.pos = Vector3.new(10, Config.Arena.FloorY + 1.6, 10)
-a1.coin = 5
-dummy.coin = 0
-a1.tokens = 0
-a1.gauge = 0
-a1.alive = true
-a1.invulnUntil = 0
-place(p1, Vector3.new(10, 3, 16), Vector3.new(10, 3, 10))
-CombatService.guard(a1, true)
-GAME.step(0.05)
-local result = CombatService.applyHit(dummy, a1, false)
-check("C10 퍼펙트 가드 판정", result == "perfect", result)
-check("C11 0코인 공격자에게서는 코인이 이전되지 않는다 (신규 발행 없음)", a1.coin == 5 and dummy.coin == 0, a1.coin)
-check("C12 퍼펙트 가드 리롤 토큰", a1.tokens == 1, a1.tokens)
-check("C13 퍼펙트 가드 게이지 +20", a1.gauge >= Config.Spin.Charge.perfectGuard - 0.001, a1.gauge)
-check("C14 공격자 경직", dummy.stunUntil > Roster.now())
-
--- 일반 가드 -----------------------------------------------------------
-GAME.step(0.6)
-CombatService.guard(a1, true)
-GAME.step(0.5)
-local guardCoins = a1.coin
-local blocked = CombatService.applyHit(dummy, a1, false)
-check("C15 일반 가드 = 블록", blocked == "block", blocked)
-check("C16 블록은 코인 변화 없음", a1.coin == guardCoins, a1.coin)
-CombatService.guard(a1, false)
-check("C17 가드 해제", Roster.isGuarding(a1) == false)
-
--- D. 스핀 확률 --------------------------------------------------------
-local rng = SpinTable.newRng(20261205)
-local stats = {
-	top = { jackpot = 0, total = 0 },
-	mid = { jackpot = 0, total = 0 },
-	low = { jackpot = 0, total = 0 },
-}
-local badReel = false
-local kindCount = { blank = 0, pair = 0, triple = 0, jackpot = 0, mega = 0 }
-local ITER = 20000
-for _, tier in ipairs({ "top", "mid", "low" }) do
-	local weight = Config.Spin.StarWeight[tier]
-	for _ = 1, ITER do
-		local outcome = SpinTable.roll(rng, weight)
-		stats[tier].total = stats[tier].total + 1
-		if outcome.kind == "jackpot" or outcome.kind == "mega" then
-			stats[tier].jackpot = stats[tier].jackpot + 1
-		end
-		if tier == "mid" then
-			kindCount[outcome.kind] = (kindCount[outcome.kind] or 0) + 1
-		end
-		for _, reel in ipairs(outcome.reels) do
-			if not SpinTable.Symbols[reel] then
-				badReel = true
-			end
-		end
-	end
-end
-local function pct(a, b)
-	return a / b * 100
-end
-local topRate = pct(stats.top.jackpot, stats.top.total)
-local midRate = pct(stats.mid.jackpot, stats.mid.total)
-local lowRate = pct(stats.low.jackpot, stats.low.total)
-check("D1 릴 심볼 전부 유효", badReel == false)
-check("D2 상위권 잭팟 ≈1.04%", topRate > 0.6 and topRate < 1.6, string.format("%.2f%%", topRate))
-check("D3 중위권 잭팟 ≈2.28%", midRate > 1.7 and midRate < 3.0, string.format("%.2f%%", midRate))
-check("D4 하위권 잭팟 ≈5.33%", lowRate > 4.4 and lowRate < 6.4, string.format("%.2f%%", lowRate))
-check("D5 하위권이 상위권보다 잭팟 확률 높음", lowRate > topRate * 2, string.format("%.1f vs %.1f", lowRate, topRate))
-local blankRate = pct(kindCount.blank or 0, ITER)
-check("D6 중위권 꽝 ≈36%", blankRate > 31 and blankRate < 41, string.format("%.1f%%", blankRate))
-check("D7 2개/3개 일치 존재", (kindCount.pair or 0) > 0 and (kindCount.triple or 0) > 0)
-check("D8 별 2개는 잭팟", SpinTable.evaluate({ "star", "star", "flame" }).kind == "jackpot")
-check("D9 별 3개는 메가", SpinTable.evaluate({ "star", "star", "star" }).kind == "mega")
-check("D10 별 1개 + 같은 심볼 2개 = 3개 일치", SpinTable.evaluate({ "star", "flame", "flame" }).kind == "triple")
-check("D11 별 0 + 모두 다름 = 꽝", SpinTable.evaluate({ "flame", "speed", "shield" }).kind == "blank")
-check("D12 순위 구간 가중치 6/9/14", SpinTable.starWeightFor(1, 8) == 0.06
-	and SpinTable.starWeightFor(4, 8) == 0.09
-	and SpinTable.starWeightFor(7, 8) == 0.14)
-
--- E. 스핀 동작 --------------------------------------------------------
-local function stepSpin(seconds)
-	GAME.step(seconds)
-	SpinService.update(0.02)
-end
-
-local spinner = Roster.addBot("Spinner")
-spinner.bot.pos = Vector3.new(-20, Config.Arena.FloorY + 1.6, 0)
-spinner.coin = 0
-spinner.gauge = Config.Spin.GaugeMax
-spinner.tokens = 0
-spinner.alive = true
-
-local didSpin, outcome = SpinService.spin(spinner)
-check("E1 게이지 100 → 스핀 가능", didSpin == true, tostring(outcome))
-check("E2 스핀 시 게이지 소모", spinner.gauge == 0, spinner.gauge)
-check("E3 스핀 중 공격 불가", CombatService.attack(spinner) == false)
-check("E4 스핀 중 재스핀 거부", SpinService.spin(spinner) == false)
-check("E5 릴 3개", spinner.pendingSpin and #spinner.pendingSpin.reels == 3)
-
--- 플레이어에게 스핀 결과가 전송되는지 (연출용)
-a1.alive = true
-a1.spinUntil = 0
-a1.gauge = Config.Spin.GaugeMax
-SpinService.spin(a1)
-local spinFire = lastFire("Spin")
-check("E6 클라이언트에 스핀 결과 전송", spinFire ~= nil and spinFire.target == "Tester1")
-
--- 심볼 효과: 화염 2개 = 공격 +30%, 화상 +1, 8초
-spinner.pendingSpin.outcome = { kind = "pair", symbol = "flame", tier = 2, stars = 0 }
-spinner.pendingSpin.reels = { "flame", "flame", "speed" }
-stepSpin(Config.Spin.Windup + 0.05)
-local statsEff = Roster.effective(spinner)
-check("E7 화염 2개 → 공격 +30%", math.abs(statsEff.attack - 0.30) < 0.001, statsEff.attack)
-check("E8 화염 2개 → 화상 +1", statsEff.burn == 1, statsEff.burn)
-check("E9 버프 지속 8초", #spinner.buffs == 1 and spinner.buffs[1].endsAt > Roster.now())
-
--- 꽝: 3초 기본 효과 + 게이지 50% 환급
-spinner.pendingSpin = nil
-spinner.buffs = {}
-spinner.spinUntil = 0
-spinner.gauge = Config.Spin.GaugeMax
-SpinService.spin(spinner)
-spinner.pendingSpin.outcome = { kind = "blank", symbol = nil, tier = 0, stars = 0 }
-spinner.pendingSpin.reels = { "flame", "speed", "shield" }
-stepSpin(Config.Spin.Windup + 0.05)
-check("E10 꽝 → 게이지 50% 환급", math.abs(spinner.gauge - 50) < 2.5, spinner.gauge)
-check("E11 꽝 → 3초 기본 효과", #spinner.buffs >= 1)
-
--- 잭팟: 골든 모드 (코인 2배, 게이지 +50)
-spinner.pendingSpin = nil
-spinner.buffs = {}
-spinner.spinUntil = 0
-spinner.gauge = Config.Spin.GaugeMax
-spinner.tokens = 0
-SpinService.spin(spinner)
-spinner.pendingSpin.outcome = { kind = "jackpot", symbol = "star", tier = 2, stars = 2 }
-spinner.pendingSpin.reels = { "star", "star", "flame" }
-local coinsBefore = spinner.coin
-stepSpin(Config.Spin.Windup + 0.05)
-check("E12 잭팟 → 골든 모드", spinner.goldenUntil > Roster.now())
-check("E13 골든 → 게이지 +50", spinner.gauge >= 48, spinner.gauge)
-Roster.gain(spinner, 1, "pickup")
-check("E14 골든 → 코인 획득 2배", spinner.coin - coinsBefore == 2, spinner.coin - coinsBefore)
-
--- 리롤 토큰
-spinner.pendingSpin = nil
-spinner.spinUntil = 0
-spinner.gauge = Config.Spin.GaugeMax
-spinner.tokens = 1
-SpinService.spin(spinner)
-stepSpin(Config.Spin.Windup + 0.02)
-local reelsBefore = { spinner.pendingSpin.reels[1], spinner.pendingSpin.reels[2], spinner.pendingSpin.reels[3] }
-local okReroll = SpinService.reroll(spinner, 1)
-check("E15 토큰으로 리롤", okReroll == true)
-check("E16 토큰 차감", spinner.tokens == 0, spinner.tokens)
-check("E17 릴 1개만 교체", spinner.pendingSpin.reels[2] == reelsBefore[2] and spinner.pendingSpin.reels[3] == reelsBefore[3])
-check("E18 토큰 없으면 리롤 불가", SpinService.reroll(spinner, 2) == false)
-spinner.tokens = 1
-check("E19 잘못된 릴 번호 거부", SpinService.reroll(spinner, 9) == false)
-stepSpin(Config.Spin.RerollWindow + 3)
-check("E20 리롤 창 만료 후 거부", SpinService.reroll(spinner, 1) == false)
-
--- 토큰 상한
-spinner.tokens = Config.Spin.MaxTokens
-local granted = SpinService.grantToken(spinner, "test")
-check("E21 토큰 최대 2개", granted == false and spinner.tokens == Config.Spin.MaxTokens, spinner.tokens)
-
--- 스핀 방해: 스핀 중 피격 → 공격자 리롤 토큰
-spinner.tokens = 0
-spinner.gauge = Config.Spin.GaugeMax
-spinner.spinUntil = 0
-spinner.invulnUntil = 0
-a1.tokens = 0
-a1.alive = true
-a1.stunUntil = 0
-dummy.bot.pos = Vector3.new(-20, Config.Arena.FloorY + 1.6, 2)
-SpinService.spin(spinner)
-local beforeTokens = a1.tokens
-CombatService.applyHit(a1, spinner, false)
-check("E22 스핀 중 피격 → 공격자 리롤 토큰", a1.tokens == beforeTokens + 1, a1.tokens)
-
-Roster.clearBots()
-CoinService.reset()
-
--- F. 매치 -------------------------------------------------------------
-MatchService.beginMatch()
-GAME.step(0.05)
-MatchService.update(0.05)
-
-local actorIds = Roster.all()
-check("F1 매치 시작 8명", #actorIds == Config.Match.MaxActors, #actorIds)
-local botCount = 0
-for _, actor in ipairs(actorIds) do
-	if actor.isBot then
-		botCount = botCount + 1
-	end
-end
-check("F2 봇 7명 채움", botCount == Config.Match.MaxActors - 2, botCount)
-check("F3 R1 시작", MatchService.phase == "round" and MatchService.roundIndex == 1, MatchService.phase)
-check("F4 라운드 시간 60초", math.abs(MatchService.timeLeft() - 60) < 1.0, MatchService.timeLeft())
-
-local roundFire = lastFire("Announce")
-check("F5 라운드 배너 전송", roundFire ~= nil and roundFire.args and roundFire.args[1].kind == "round")
-
--- 봇 이동 검증
-local botActor = nil
-for _, actor in ipairs(Roster.all()) do
-	if actor.isBot then
-		botActor = actor
-		break
-	end
-end
-local beforePos = botActor.bot.pos
+-- F9: swing / skill_cast 페이로드
+setup("thunder_flash", 6)
+CombatService.attack(actor1)
+local swing = lastFire("Fx", function(p) return p.kind == "swing" end)
+check("F9 swing Fx 에 direction 포함 · 베기형 키트는 swingStyle=slash",
+	swing ~= nil and swing.direction ~= nil and swing.kitId == "thunder_flash"
+		and KitTable.get("thunder_flash").swingStyle == "slash" and KitTable.get("saw_fiend").swingStyle == "slash"
+		and KitTable.get("elastic_brawler").swingStyle == nil)
 advance(1.0)
-local moved = (botActor.bot.pos - beforePos).Magnitude
-check("F6 봇이 움직인다", moved > 0.5, moved)
-local inside = true
-for _, actor in ipairs(Roster.all()) do
-	if actor.isBot then
-		local flat = Vector3.new(actor.bot.pos.X, 0, actor.bot.pos.Z)
-		if flat.Magnitude > ArenaBuilder.radius + 1 then
-			inside = false
-		end
+setup("nitro_striker", 22)
+CombatService.skill(actor1)
+local cast = lastFire("Fx", function(p) return p.kind == "skill_cast" end)
+check("F10 skill_cast Fx 에 windup · 위치 · 방향 포함", cast ~= nil and cast.windup == 0.28 and cast.position ~= nil and cast.direction ~= nil)
+
+-- F11: 선딜 중 스턴/컷씬이면 예약 스킬 취소
+actor1.stunUntil = Roster.now() + 1.0
+advance(0.6)
+check("F11 선딜(0.28초) 중 스턴 걸리면 스킬 발동 취소(대상 피해 0 · castUntil 해제)",
+	actor2.hp == 100 and actor1.castUntil <= Roster.now())
+advance(1.5)
+
+-- F12: 무적 대상이 선을 가려도 뒤의 적을 맞힘
+local P5 = G.ADD_PLAYER("Tester5", 1005)
+advance(0.5)
+local actor5 = Roster.actorForPlayer(P5)
+setup("elastic_brawler", 14)
+resetActor(actor5)
+place(P5, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+actor5.invulnUntil = Roster.now() + 5
+CombatService.skill(actor1)
+advance(0.4)
+check("F12 무적 대상이 앞을 가려도 firstHitProjectile 이 뒤의 적(14스터드)을 적중 18",
+	100 - actor2.hp == 18 and actor5.hp == 100, string.format("hp=%d", actor2.hp))
+G.REMOVE_PLAYER(P5)
+BotService.sync(2)
+
+-- F13: dash NaN 방어
+setup("elastic_brawler", 6)
+local nan = 0 / 0
+CombatService.dash(actor1, { nan, 0, nan })
+local v = hrpOf(P1).AssemblyLinearVelocity
+check("F13 dash NaN 방향 입력이 NaN 속도로 들어가지 않음", v.X == v.X and v.Z == v.Z and v.Y == v.Y)
+advance(3.0)
+
+-- F14: KO 대기 중 30초 롤 → 예약 후 리스폰 시 적용
+setup("elastic_brawler", 6)
+CombatService.ko(actor2, nil, "test")
+local before = table.concat(actor2.slots, ",")
+SlotService.rng = scripted({ 0.99, 0.0, 0.99, 0.0, 0.99, 0.0 })
+SlotService.globalRoll()
+SlotService.rng = nil
+local reserved = actor2.pendingRoll ~= nil and table.concat(actor2.slots, ",") == before
+advance(Config.FFA.RespawnTime + 0.5)
+check("F14 KO 대기 중 롤: 즉시 적용하지 않고 pendingRoll 예약 → 리스폰 후 반영",
+	reserved and actor2.alive and actor2.pendingRoll == nil and actor2.slots[1] == "infinite_void")
+SlotService.nextRollAt = Roster.now() + 1e6
+
+-- F15: 희귀도 nil 이어도 상태 동기화 루프가 죽지 않음
+actor1.slotRarities = {}
+local okVisual = pcall(function()
+	advance(0.5)
+end)
+check("F15 slotRarities 비어도(nil) FfaService 갱신 루프 예외 없음", okVisual)
+
+-- F16: 톱날 원형 Cylinder, 다른 키트는 직육면체
+setup("saw_fiend", 6)
+advance(0.5)
+local sawProp = P1.Character:FindFirstChild("SB_Prop")
+local sawRound = sawProp ~= nil and sawProp.Shape == Enum.PartType.Cylinder
+setup("elastic_brawler", 6)
+advance(0.5)
+local boxProp = P1.Character:FindFirstChild("SB_Prop")
+check("F16 saw_fiend prop.round → SB_Prop Shape=Cylinder (다른 키트는 Cylinder 아님)",
+	sawRound and (boxProp == nil or boxProp.Shape ~= Enum.PartType.Cylinder))
+
+-- F17: 하드코딩 제거(밸런스 수치는 Config/KitTable 로)
+local function readFile(path)
+	local fh = io.open(path, "rb")
+	if not fh then
+		return ""
 	end
+	local text = fh:read("*a")
+	fh:close()
+	return text
 end
-check("F7 봇이 아레나 밖으로 나가지 않는다", inside)
-
--- 라운드 종료 직전에 코인을 결정적으로 세팅 → 하위 1명을 확정(R1 탈락 1명)
-local radiusBefore = ArenaBuilder.radius
-advance(MatchService.timeLeft() - 1.5, 0.5)
-local rankNow = Roster.ranks(true)
-for index, actor in ipairs(rankNow) do
-	Roster.setCoin(actor, 200 - index * 10)
-end
-local expectedA = rankNow[#rankNow]
-local expectedB = rankNow[#rankNow - 1] -- R1 에서는 살아남아야 한다
-advance(2.0, 0.5)
-check("F8 라운드 종료 → settle", MatchService.phase == "settle", MatchService.phase)
-check("F9 정산 5초 카운트다운", MatchService.timeLeft() <= Config.Match.SettleTime + 0.1)
-local pending = MatchService.pendingElimination
-check("F10 정산 대상 1명", pending and #pending == 1, pending and #pending)
-check("F11 정산 대상이 코인 최하위 1명", pending and pending[1] == expectedA)
-advance(Config.Match.SettleTime + 0.2, 0.5)
-check("F12 최하위 1명만 탈락", expectedA.alive == false and expectedB.alive == true)
-check("F13 생존 7명", Roster.aliveCount() == 7, Roster.aliveCount())
-check("F14 R2 시작", MatchService.roundIndex == 2 and MatchService.phase == "round", MatchService.roundIndex)
-check("F15 아레나 축소", ArenaBuilder.radius <= radiusBefore, ArenaBuilder.radius)
-
--- HUD 스냅샷
-local snapshot = Roster.snapshot(p1)
-check("F16 스냅샷 보드 7명", #snapshot.board == 7, #snapshot.board)
-check("F17 스냅샷 내 정보", snapshot.me ~= nil and snapshot.me.coin == a1.coin)
-check("F18 스냅샷 코인 내림차순", (snapshot.board[1].coin >= snapshot.board[#snapshot.board].coin))
-local stateFire = fireWithTarget("State", "Tester1")
-check("F19 State 원격 전송", stateFire ~= nil and stateFire.args ~= nil)
-
--- 동률 규칙: 같은 코인이면 마지막 획득이 늦은 쪽이 아래
-local aliveNow = Roster.ranks(true)
-if #aliveNow >= 2 then
-	local tieA, tieB = aliveNow[1], aliveNow[2]
-	tieA.coin, tieA.lastGain = 50, 10
-	tieB.coin, tieB.lastGain = 50, 20
-	local tieRanks = Roster.ranks(true)
-	local rankA, rankB
-	for _, actor in ipairs(tieRanks) do
-		if actor == tieA then
-			rankA = actor.rank
-		end
-		if actor == tieB then
-			rankB = actor.rank
-		end
-	end
-	check("F20 동률은 늦게 획득한 쪽이 아래", rankA ~= nil and rankB ~= nil and rankA < rankB,
-		string.format("%s/%s", tostring(rankA), tostring(rankB)))
-end
-
--- R2, R3, 결승 진행
-advance(MatchService.timeLeft() + 0.2, 0.5)
-advance(Config.Match.SettleTime + 0.2, 0.5)
-check("F21 R3 시작 후 생존 5명", Roster.aliveCount() == 5, Roster.aliveCount())
-advance(MatchService.timeLeft() + 0.2, 0.5)
-advance(Config.Match.SettleTime + 0.2, 0.5)
-check("F22 결승 진출 2명", Roster.aliveCount() == 2, Roster.aliveCount())
-check("F23 결승 라운드", MatchService.roundIndex == #Config.Match.Rounds, MatchService.roundIndex)
-
-advance(MatchService.timeLeft() + 0.3, 0.5)
-check("F24 결과 페이즈", MatchService.phase == "results", MatchService.phase)
-local winner = Roster.ranks(true)[1]
-check("F25 우승자는 코인 1위", MatchService.winner == winner)
-local resultsFire = lastFire("Announce")
-check("F26 결과 배너", resultsFire ~= nil and resultsFire.args[1].kind == "results")
-
-advance(Config.Match.ResultsTime + 0.3, 0.5)
-advance(Config.Match.LobbyTime + 0.3, 0.5)
-check("F27 새 매치 자동 시작", MatchService.roundIndex >= 1 or MatchService.phase == "round", MatchService.phase)
-check("F28 재시작 시 전원 생존", Roster.aliveCount() == #Roster.all(), Roster.aliveCount())
-
--- 플레이어 이탈
-G.REMOVE_PLAYER(p2)
-GAME.step(0.1)
-check("F29 이탈 시 명부 정리", Roster.actorForPlayer(p2) == nil)
-
--- G. P1 개선 규칙 ------------------------------------------------------
--- 제로섬 타격 / 중앙 머신 보급·경합 / 하위권 천장 / 첫 60초 온보딩 / 계측 6종
-do
-	local function hasFire(remote, target, kind)
-		for _, entry in ipairs(G.FIRE_LOG or {}) do
-			local payload = entry.args and entry.args[1]
-			if entry.remote == remote and entry.target == target and type(payload) == "table" and payload.kind == kind then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function countFire(remote, target, kind)
-		local n = 0
-		for _, entry in ipairs(G.FIRE_LOG or {}) do
-			local payload = entry.args and entry.args[1]
-			if entry.remote == remote and entry.target == target and type(payload) == "table" and payload.kind == kind then
-				n = n + 1
-			end
-		end
-		return n
-	end
-
-	local function findEvent(event, predicate)
-		for _, entry in ipairs(Telemetry.list(event)) do
-			if predicate(entry.data) then
-				return entry.data
-			end
-		end
-		return nil
-	end
-
-	local function countKind(kind)
-		local n = 0
-		for _, entry in ipairs(CoinService.coins) do
-			if entry.kind == kind then
-				n = n + 1
-			end
-		end
-		return n
-	end
-
-	-- 전투 제로섬 -------------------------------------------------------
-	Roster.clearBots()
-	CoinService.reset()
-	a1.alive = true
-	a1.buffs = {}
-	a1.goldenUntil = 0
-	a1.spinUntil = 0
-	a1.stunUntil = 0
-	a1.guardUntil = 0
-	a1.invulnUntil = 0
-	local victim = Roster.addBot("GV")
-	victim.bot.pos = Vector3.new(10, Config.Arena.FloorY + 1.6, 10)
-	place(p1, Vector3.new(10, 3, 16), Vector3.new(10, 3, 10))
-	GAME.step(0.4)
-
-	local function readyToHit()
-		a1.attackReadyAt = 0
-		a1.stunUntil = 0
-		a1.invulnUntil = 0
-		victim.invulnUntil = 0
-		victim.guardUntil = 0
-		victim.coin = 20
-		a1.coin = 5
-	end
-
-	readyToHit()
-	local total = a1.coin + victim.coin
-	local _, hitAmount = CombatService.attack(a1)
-	check("G1 일반 타격 코인 총합 불변", hitAmount == 2 and a1.coin + victim.coin == total and a1.coin == 7,
-		string.format("amount=%s a1=%d victim=%d", tostring(hitAmount), a1.coin, victim.coin))
-
-	readyToHit()
-	a1.goldenUntil = Roster.now() + Config.Spin.GoldenDuration
-	local _, goldenAmount = CombatService.attack(a1)
-	check("G2 골든 모드 타격도 제로섬 (배율 미적용)", goldenAmount == 2 and a1.coin == 7 and victim.coin == 18 and a1.coin + victim.coin == total,
-		string.format("amount=%s a1=%d victim=%d", tostring(goldenAmount), a1.coin, victim.coin))
-	a1.goldenUntil = 0
-
-	readyToHit()
-	Roster.addBuff(a1, "flame", 2, Config.Spin.PairDuration, { kind = "symbol" })
-	local _, burnAmount = CombatService.attack(a1)
-	check("G3 화염 화상 타격도 제로섬", burnAmount == 3 and a1.coin + victim.coin == total and a1.coin == 8,
-		string.format("amount=%s a1=%d victim=%d", tostring(burnAmount), a1.coin, victim.coin))
-	a1.buffs = {}
-
-	check("G4 타격 시 바닥 코인 미생성", CoinService.count() == 0, CoinService.count())
-
-	readyToHit()
-	victim.coin = 10
-	a1.coin = 5
-	a1.perfectGuards = 0
-	CombatService.guard(a1, true)
-	GAME.step(0.05)
-	local perfect = CombatService.applyHit(victim, a1, false)
-	check("G5 퍼펙트 가드는 공격자 코인에서 이전 (-2/+2)",
-		perfect == "perfect" and victim.coin == 8 and a1.coin == 7 and a1.perfectGuards == 1,
-		string.format("%s victim=%d a1=%d pg=%d", tostring(perfect), victim.coin, a1.coin, a1.perfectGuards))
-	CombatService.guard(a1, false)
-
-	-- 중앙 머신 고리 보급 ------------------------------------------------
-	Roster.clearBots()
-	CoinService.reset()
-	place(p1, Vector3.new(40, 3, 0))
-	local maxCount = 0
-	for _ = 1, 8 do
-		CoinService.update(Config.Coin.SpawnInterval + 0.05)
-		maxCount = math.max(maxCount, CoinService.count())
-	end
-	local ringOk = CoinService.count() > 0
-	for _, entry in ipairs(CoinService.coins) do
-		local dist = Vector3.new(entry.base.X, 0, entry.base.Z).Magnitude
-		if dist < Config.Coin.MachineDropMinRadius - 0.001 or dist > Config.Coin.MachineDropMaxRadius + 0.001 then
-			ringOk = false
-		end
-	end
-	check("G6 자동 스폰 코인은 중앙 머신 고리 [4, 14] 안", ringOk)
-	check("G7 필드 코인 상한 10", maxCount == Config.Coin.MaxFieldCoins, maxCount)
-
-	-- 중앙 머신 경합 ------------------------------------------------------
-	CoinService.reset()
-	local rival = Roster.addBot("Rival")
-	rival.bot.pos = Vector3.new(2, Config.Arena.FloorY + 1.6, 0)
-	rival.coin = 0
-	a1.coin = 0
-	a1.machineTime = 0
-	place(p1, Vector3.new(0, 3, 0))
-	for _ = 1, 3 do
-		CoinService.update(0.5)
-	end
-	check("G8 머신 2인 경합 시 보너스 0", a1.coin == 0 and rival.coin == 0,
-		string.format("a1=%d rival=%d", a1.coin, rival.coin))
-	rival.bot.pos = Vector3.new(30, Config.Arena.FloorY + 1.6, 30)
-	for _ = 1, 3 do
-		CoinService.update(0.5)
-	end
-	check("G9 1명만 남으면 +1/s 재개", a1.coin >= 1 and rival.coin == 0, a1.coin)
-
-	-- 하위권 천장 -----------------------------------------------------------
-	Roster.clearBots()
-	CoinService.reset()
-	local fixed = { 100, 90, 60, 50, 5 }
-	for index, coins in ipairs(fixed) do
-		Roster.addBot("Fix" .. index).coin = coins
-	end
-	a1.coin = 3 -- 6명 중 6위 = low
-	place(p1, Vector3.new(0, 3, 30))
-	check("G10a 하위권 구간 확인", SpinTable.tierFor(Roster.rankOf(a1), Roster.aliveCount()) == "low")
-
-	local function spinOnce(actor)
-		actor.spinUntil = 0
-		actor.gauge = Config.Spin.GaugeMax
-		actor.pendingSpin = nil
-		local _, outcome = SpinService.spin(actor)
-		return outcome
-	end
-	local function isJackpot(outcome)
-		return outcome and (outcome.kind == "jackpot" or outcome.kind == "mega")
-	end
-
-	a1.pityCount = 0
-	a1.nonJackpotSpins = 0
-	local guard = 0
-	while a1.nonJackpotSpins < Config.Spin.LowPityThreshold and guard < 500 do
-		spinOnce(a1)
-		guard = guard + 1
-	end
-	local fxBefore = countFire("Fx", "Tester1", "pity_spin")
-	local third = spinOnce(a1)
-	local toastAtSpin = countFire("Fx", "Tester1", "pity_spin") == fxBefore -- 릴이 멈추기 전에는 토스트 없음
-	GAME.step(Config.Spin.Windup + 0.05)
-	SpinService.update(0.02)
-	local pityEvent = Telemetry.last("spin_result_rank")
-	check("G10 하위권 비-잭팟 2연속 뒤 3번째 스핀은 잭팟 확정",
-		isJackpot(third) and a1.pityCount == 1 and a1.nonJackpotSpins == 0 and pityEvent.data.pity == true,
-		third and third.kind)
-	check("G11 pity_spin Fx 는 릴 결과 시점에 1회 전송", toastAtSpin and countFire("Fx", "Tester1", "pity_spin") == fxBefore + 1)
-
-	guard = 0
-	while a1.nonJackpotSpins < Config.Spin.LowPityThreshold and guard < 500 do
-		spinOnce(a1)
-		guard = guard + 1
-	end
-	spinOnce(a1)
-	check("G12 천장은 매치당 1회만", a1.pityCount == Config.Spin.LowPityMaxPerMatch
-		and Telemetry.last("spin_result_rank").data.pity == false, a1.pityCount)
-
-	a1.nonJackpotSpins = 1
-	guard = 0
-	local natural
-	repeat
-		natural = spinOnce(a1)
-		guard = guard + 1
-	until isJackpot(natural) or guard >= 1000
-	check("G13 자연 잭팟이면 연속 비-잭팟 카운터 리셋", isJackpot(natural) and a1.nonJackpotSpins == 0
-		and Telemetry.last("spin_result_rank").data.pity == false)
-
-	a1.coin = 1000 -- 1위 = top 구간에는 천장 없음
-	a1.pityCount = 0
-	a1.nonJackpotSpins = Config.Spin.LowPityThreshold + 3
-	spinOnce(a1)
-	check("G14 상위권에는 천장 미적용", Telemetry.last("spin_result_rank").data.tier == "top"
-		and Telemetry.last("spin_result_rank").data.pity == false and a1.pityCount == 0)
-
-	-- 첫 60초 온보딩 ------------------------------------------------------
-	Roster.clearBots()
-	CoinService.reset()
-	local p3 = G.ADD_PLAYER("Tester3", 1003)
-	GAME.step(0.1)
-	GAME.step(0.6)
-	local a3 = Roster.actorForPlayer(p3)
-
-	MatchService.startLobby()
-	local lobbyFire = lastFire("Announce")
-	check("G15 로비 부제 한 문장", lobbyFire ~= nil and lobbyFire.args[1].kind == "lobby"
-		and lobbyFire.args[1].sub == "FIGHT FOR COINS. DON'T FINISH LAST.", lobbyFire and lobbyFire.args[1].sub)
-
-	MatchService.beginMatch()
-	check("G16 R1 시작 코인 4개 (스타터 3 + 중앙 1)", CoinService.count() == Config.Coin.RoundStartCoins
-		and countKind("starter") == Config.Onboarding.StarterCoins, CoinService.count())
-	-- 스타터 코인: 패드 근처, 주인 전용, 필드 상한 준수
-	local pad = Roster.position(a3)
-	local nearPad, owned = true, true
-	local sample
-	for _, entry in ipairs(CoinService.coins) do
-		if entry.kind == "starter" then
-			sample = sample or entry
-			if (Vector3.new(entry.base.X, pad.Y, entry.base.Z) - pad).Magnitude > 8 then
-				nearPad = false
-			end
-			if entry.owner ~= a3 then
-				owned = false
-			end
-		end
-	end
-	check("G16a 스타터 코인은 내 패드 앞에 놓인다", nearPad and sample ~= nil)
-	place(p1, Vector3.new(sample.base.X, 3, sample.base.Z))
-	CoinService.update(0.05)
-	local stillThere = false
-	for _, entry in ipairs(CoinService.coins) do
-		if entry == sample then
-			stillThere = true
-		end
-	end
-	place(p1, Vector3.new(40, 3, 0))
-	check("G16b 스타터 코인은 주인만 줍는다", owned and stillThere and a1.coin < 1000)
-	local before = CoinService.count()
-	for _ = 1, 5 do
-		CoinService.spawnStarter(a3, pad)
-	end
-	check("G16c 스타터 코인도 필드 상한 10 준수", CoinService.count() <= Config.Coin.MaxFieldCoins and CoinService.count() >= before,
-		CoinService.count())
-	CoinService.reset()
-	CoinService.spawnStarter(a3, pad)
-	CoinService.spawnField(Config.Coin.RoundStartCoins - Config.Onboarding.StarterCoins)
-
-	check("G17 단계 coins + 위험 인원 1 (R1)", a3.onboardStep == "coins" and Roster.snapshot(p3).me.onboardStep == "coins"
-		and Roster.snapshot(p3).dangerCount == 1)
-	check("G18 3번째 매치 계측", findEvent("match3_retained", function(d)
-		return d.userId == 1001 and d.matchesPlayed == 3
-	end) ~= nil)
-
-	advance(2.0, 0.1)
-	check("G19 무입력 2초 → 코인 자동 흡수 + onboard_coin Fx", a3.coin >= 1 and hasFire("Fx", "Tester3", "onboard_coin"), a3.coin)
-
-	advance(Config.Onboarding.SpinReadyAt - 2.0 + 0.4, 0.1)
-	local stateFire = fireWithTarget("State", "Tester3")
-	check("G20 10초 → 게이지 100 + onboardStep spin", a3.gauge == Config.Spin.GaugeMax and a3.onboardStep == "spin"
-		and stateFire ~= nil and stateFire.args[1].me.onboardStep == "spin", a3.gauge)
-
-	local spinOk, firstOutcome = SpinService.spin(a3)
-	local spinTime = Telemetry.last("onboarding_spin_time")
-	check("G21 첫 스핀 잭팟 고정 + onboarding_spin_time 기록", spinOk == true and firstOutcome.kind == "jackpot"
-		and spinTime ~= nil and spinTime.data.userId == 1003 and spinTime.data.withinTarget == true
-		and a3.firstSpinDone == true and a3.onboardStep == "survive" and a3.pityCount == Config.Spin.LowPityMaxPerMatch)
-
-	advance(Config.Onboarding.SurvivePhaseAt - Config.Onboarding.SpinReadyAt, 0.1)
-	local bannerSent = false
-	for _, entry in ipairs(G.FIRE_LOG) do
-		local payload = entry.args and entry.args[1]
-		if entry.remote == "Announce" and entry.target == "Tester3" and type(payload) == "table"
-			and payload.kind == "onboard" and payload.text == "STAY ABOVE THE LINE!" then
-			bannerSent = true
-		end
-	end
-	check("G22 25초 → STAY ABOVE THE LINE! 배너", bannerSent and countFire("Announce", "Tester3", "onboard") == 1)
-
-	-- R1 종료 정산 (a3 는 상위권으로 세팅해 생존)
-	advance(MatchService.timeLeft() - 1.5, 0.5)
-	for index, actor in ipairs(Roster.ranks(true)) do
-		Roster.setCoin(actor, 200 - index * 10)
-	end
-	Roster.setCoin(a3, 500)
-	advance(2.0, 0.5)
-	advance(Config.Match.SettleTime + 0.2, 0.5)
-	local r1 = findEvent("round1_complete", function(d)
-		return d.userId == 1003
-	end)
-	check("G23 R1 정산 후 round1_complete 계측 (생존 7명)", r1 ~= nil and r1.survived == true and r1.rank == 1 and r1.aliveCount == 7
-		and a3.onboard == false and a3.onboardStep == nil
-		and Roster.aliveCount() == Config.Match.MaxActors - 1, r1 and tostring(r1.survived))
-	check("G24 R2 위험 인원 2 동기화", MatchService.roundIndex == 2 and Roster.snapshot(p3).dangerCount == 2)
-
-	-- 첫 매치에서 R1 중 스핀을 못 했더라도 R2 이후 스핀은 확정 잭팟이 아니다
-	a3.firstSpinDone = false
-	a3.onboard = true -- 해제 누락 상황을 가정해도 phase 조건으로 막혀야 한다
-	local late = spinOnce(a3)
-	check("G24b R2 이후 스핀은 온보딩 확정 아님", Telemetry.last("spin_result_rank").data.forcedFirst == false)
-	a3.firstSpinDone = true
-	a3.onboard = false
-
-	-- 2번째 매치: 온보딩 미발동
-	local onboardFxBefore = countFire("Fx", "Tester3", "onboard_coin")
-	MatchService.startLobby()
-	MatchService.beginMatch()
-	check("G25 2판째 스타터 코인·온보딩 미발동", a3.matchesPlayed == 2 and a3.onboard == false and a3.onboardStep == nil
-		and countKind("starter") == 0 and CoinService.count() == Config.Coin.RoundStartCoins)
-	advance(Config.Onboarding.SpinReadyAt + 1.0, 0.1)
-	check("G26 2판째 10초 게이지 보충 없음 + onboard_coin 미전송", a3.gauge < Config.Spin.GaugeMax and a3.onboardStep == nil
-		and countFire("Fx", "Tester3", "onboard_coin") == onboardFxBefore, a3.gauge)
-	spinOnce(a3)
-	check("G27 2판째 첫 스핀은 고정 아님", Telemetry.last("spin_result_rank").data.forcedFirst == false)
-
-	-- 탈락 후 이탈 계측 (a3 를 R1 최하위로)
-	advance(MatchService.timeLeft() - 1.5, 0.5)
-	for index, actor in ipairs(Roster.ranks(true)) do
-		Roster.setCoin(actor, 100 + index * 10)
-	end
-	Roster.setCoin(a3, 0)
-	advance(2.0, 0.5)
-	advance(Config.Match.SettleTime + 0.2, 0.5)
-	local fell = a3.alive == false and a3.eliminatedAt > 0
-	G.REMOVE_PLAYER(p3)
-	local quit = findEvent("elimination_quit", function(d)
-		return d.userId == 1003
-	end)
-	check("G28 탈락 후 이탈 → elimination_quit 계측", fell and quit ~= nil and quit.roundIndex == 2, quit and quit.roundIndex)
-
-	-- 계측 6종 전부 기록 -----------------------------------------------------
-	local missing = {}
-	for _, name in ipairs(Telemetry.EVENTS) do
-		if Telemetry.count(name) == 0 then
-			table.insert(missing, name)
-		end
-	end
-	check("G29 계측 6종 전부 기록", #Telemetry.EVENTS == 6 and #missing == 0, table.concat(missing, ","))
-	check("G30 perfect_guard_count 기록 형식", findEvent("perfect_guard_count", function(d)
-		return type(d.userId) == "number" and type(d.count) == "number"
-	end) ~= nil)
-end
+local botSource = readFile("src/ServerScriptService/Server/BotService.lua")
+local combatSource = readFile("src/ServerScriptService/Server/CombatService.lua")
+check("F17 BotService 의 GuardChance 임의 배율(0.35) 제거 · CombatService 의 travel 0.30/가드 이속 0.6 하드코딩 제거",
+	not string.find(botSource, "0.35", 1, true) and not string.find(combatSource, "local travel = 0.30", 1, true)
+		and not string.find(combatSource, "speed * 0.6", 1, true)
+		and Config.Combat.BlastTravel == 0.30 and Config.Combat.GuardWalkMul == 0.6 and Config.Bot.GuardChance == 0.20
+		and Config.Fx.ImpactHold == 0.14 and Config.Fx.SpectatorRange == 80 and Config.Fx.SparkCap == 48)
 
 print("------------------------------------------------------------")
-print(string.format("SLOTBRAWL sim: %d passed, %d failed", passed, failed))
+print(string.format("SLOTBRAWL V2 Step 1 sim: %d passed, %d failed", passed, failed))
 if failed > 0 then
 	error(string.format("%d checks failed", failed))
 end
