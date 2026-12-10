@@ -252,6 +252,33 @@ Config.Fx = {
 	DustCap = 24,
 	SparkCap = 48,
 	SpectatorRange = 80,
+	FlashCap = 20,
+}
+
+-- V2: 효과음(SFX) ------------------------------------------------------------
+-- 전부 Creator Store 무료 오디오다. 2026-12-10 Studio 에서 ContentProvider:PreloadAsync 로
+-- IsLoaded=true, TimeLength>0 을 확인한 ID 만 넣었다(괄호 안은 확인된 길이 초).
+-- maxLength: 꼬리가 긴 소스를 이 시간(초)에서 잘라 겹침/소음을 막는다.
+Config.Sfx = {
+	Master = 1.0,
+	MaxVoices = 20,
+	RollOffMin = 14,
+	RollOffMax = 90,
+	Sounds = {
+		hitLight = { id = "rbxassetid://126976659766267", volume = 0.55, speed = 1.2, maxLength = 0.55 }, -- Hit - Impact - Punch - Blunt (1.53)
+		hitHeavy = { id = "rbxassetid://132555084427990", volume = 0.8, speed = 1.0, maxLength = 0.9 }, -- Hit - Punch - Impact - Blunt - Debris (1.62)
+		swing = { id = "rbxassetid://74419593834838", volume = 0.45, speed = 1.1, maxLength = 0.7 }, -- Sword Swoosh Sound (0.88)
+		block = { id = "rbxassetid://9125672551", volume = 0.6, speed = 1.15, maxLength = 0.7 }, -- Metal Impact, Sledge Hammer Hit on I-Beam (1.27)
+		perfect = { id = "rbxassetid://9125740334", volume = 0.85, speed = 1.35, maxLength = 1.0 }, -- Pipe Impact, Light Metallic Ringing (1.28)
+		guardBreak = { id = "rbxassetid://9125781216", volume = 0.7, speed = 0.8, maxLength = 0.9 }, -- Pot Clank Hit Metal Pan (1.68)
+		dash = { id = "rbxassetid://120777847710409", volume = 0.5, speed = 1.0, maxLength = 0.7 }, -- momentum dash whoosh (0.87)
+		slotSpin = { id = "rbxassetid://9119220620", volume = 0.5, speed = 1.0, maxLength = 0.8 }, -- Slot Machine 19, ticks and clicks (0.81)
+		slotStop = { id = "rbxassetid://3299794881", volume = 0.6, speed = 1.0, maxLength = 0.6 }, -- Slot Machine Stop (0.58)
+		winChime = { id = "rbxassetid://74417157313184", volume = 0.7, speed = 1.0, maxLength = 1.2 }, -- donation chime (1.15)
+		jackpot = { id = "rbxassetid://125620971196322", volume = 0.8, speed = 1.0, maxLength = 2.5 }, -- slot machine win (2.52)
+		ultCharge = { id = "rbxassetid://114129417539712", volume = 0.7, speed = 1.0, maxLength = 1.9 }, -- Charged Warp Sound Effect (1.85)
+		ultImpact = { id = "rbxassetid://93530870983093", volume = 1.0, speed = 1.0, maxLength = 2.6 }, -- Explosion2 (4.84)
+	},
 }
 
 return Config

@@ -20,6 +20,9 @@ local SlotService = require(ServerFolder:WaitForChild("SlotService"))
 local CombatService = require(ServerFolder:WaitForChild("CombatService"))
 local FfaService = require(ServerFolder:WaitForChild("FfaService"))
 
+-- Reset Character 리스폰도 Config.FFA.RespawnTime 과 같은 템포로 맞춘다(기본 5초와 불일치 방지)
+Players.RespawnTime = Config.FFA.RespawnTime
+
 Net.setup()
 ArenaBuilder.buildFfa()
 FfaService.start()

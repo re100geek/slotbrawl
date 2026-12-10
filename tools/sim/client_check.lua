@@ -281,6 +281,59 @@ check("U32 배너 표시 후 자동 숨김", gui.banner.Visible == true and (fun
 	return gui.banner.Visible == false
 end)())
 
+-- U33: SFX 표는 검증된 rbxassetid 만(임의 문자열 금지) · 필요한 효과음이 전부 있다
+local REQUIRED_SFX = { "hitLight", "hitHeavy", "swing", "block", "perfect", "guardBreak", "dash", "slotSpin", "slotStop", "winChime", "jackpot", "ultCharge", "ultImpact" }
+local sfxOk, sfxDetail = true, ""
+local seenIds = {}
+for _, name in ipairs(REQUIRED_SFX) do
+	local def = Config.Sfx and Config.Sfx.Sounds[name]
+	if not def or not string.match(def.id or "", "^rbxassetid://%d+$") or def.volume <= 0 or def.volume > 1 or def.maxLength <= 0 then
+		sfxOk, sfxDetail = false, name
+		break
+	end
+	seenIds[def.id] = true
+end
+check("U33 Config.Sfx: 13종 전부 rbxassetid://숫자 · 볼륨 0~1 · maxLength>0", sfxOk, sfxDetail)
+
+-- U34: 신규 VFX(히트 코어/퍼펙트 파동/돔)가 상한 안에서 생성·소멸하고 SFX 호출이 안전하다
+registerModule("Fx", "src/StarterPlayer/StarterPlayerScripts/Controllers/Fx.lua", Controllers)
+local okFx, Fx = pcall(require, Controllers.Fx)
+local fxInst = okFx and Fx.new(gui) or nil
+check("U34a Fx.new 생성", fxInst ~= nil, tostring(Fx))
+if fxInst then
+	local origin = Vector3.new(0, 3, 0)
+	fxInst.flare(origin, Color3.fromRGB(255, 120, 40), 3)
+	local afterFlare = fxInst.liveParts()
+	fxInst.guardWave(origin, Color3.fromRGB(120, 210, 255), Vector3.new(0, 0, 1))
+	fxInst.dome(origin, Color3.fromRGB(255, 120, 40), 13, 0.5)
+	fxInst.punchTrail(origin, Vector3.new(0, 0, 1), Color3.fromRGB(255, 120, 40), true)
+	local peak = fxInst.liveParts()
+	for _ = 1, 40 do
+		fxInst.flare(origin, Color3.fromRGB(255, 255, 255), 3)
+	end
+	local capped = fxInst.liveParts()
+	GAME.step(1.0)
+	for _ = 1, 20 do
+		fxInst.step(0.05)
+	end
+	check("U34b flare 5파트(핵·후광·줄3) · 파동/돔/트레일 추가 · FlashCap 상한 · 시간이 지나면 전부 소멸",
+		afterFlare == 5 and peak > afterFlare and capped <= Config.Fx.FlashCap + Config.Fx.SparkCap + Config.Fx.DustCap + Config.Fx.MaxDebrisParts
+			and fxInst.liveParts() == 0, string.format("flare=%d peak=%d capped=%d after=%d", afterFlare, peak, capped, fxInst.liveParts()))
+	local before = fxInst.stats.sfx
+	local s1 = fxInst.sfx("hitHeavy", origin, 1, 1)
+	local s2 = fxInst.sfx("nope", origin, 1, 1)
+	local s3 = fxInst.sfx("hitHeavy", origin, 0.01, 1)
+	check("U34c sfx: 등록된 이름만 재생 · 미등록/무음 거리(scale<0.05)는 무시", s1 ~= nil and s2 == nil and s3 == nil and fxInst.stats.sfx == before + 1)
+	-- 서버 이벤트 경로: perfect(direction 포함) · hit(ult) · 컷씬 임팩트가 예외 없이 처리된다
+	local okEvents = pcall(function()
+		fxInst.handle({ kind = "perfect", attacker = "X", victim = "P:1", position = { 0, 3, 0 }, direction = { 0, 0, 1 } })
+		fxInst.handle({ kind = "hit", tier = "ult", kitId = "nitro_striker", attacker = "X", victim = "Y", position = { 0, 3, 0 }, amount = 40 })
+		fxInst.handle({ kind = "swing", kitId = "elastic_brawler", id = "X", position = { 0, 3, 0 }, direction = { 0, 0, 1 }, finisher = true })
+		fxInst.announce({ kind = "slot_roll", slots = { "infinite_void", "saw_fiend", "nitro_striker" }, rarities = { "mythic", "epic", "uncommon" }, synergy = { kind = "none" }, mythic = true })
+	end)
+	check("U34d perfect/hit(ult)/swing/slot_roll 이벤트 처리 예외 없음", okEvents)
+end
+
 print("------------------------------------------------------------")
 print(string.format("SLOTBRAWL HUD check: %d passed, %d failed", passed, failed))
 if failed > 0 then

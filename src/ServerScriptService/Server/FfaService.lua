@@ -81,6 +81,12 @@ local function ensureTag(actor)
 	if not adornee then
 		return nil
 	end
+	-- onCharacterAdded 가 연달아 불려도 이름표가 겹쳐 쌓이지 않게, 남아 있는 이전 이름표는 지우고 새로 만든다
+	for _, old in ipairs(adornee:GetChildren()) do
+		if old.Name == "SB_Tag" then
+			old:Destroy()
+		end
+	end
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "SB_Tag"
 	gui.Size = UDim2.fromOffset(140, 38)
@@ -402,6 +408,8 @@ function FfaService.onCharacterAdded(player)
 			return humanoid.Died:Connect(function()
 				if actor.alive and Roster.actors[actor.id] == actor then
 					CombatService.ko(actor, CombatService.recentAttacker(actor), "reset")
+					-- 죽은 캐릭터를 서버가 되살리지 않는다. 리스폰은 Roblox 재생성(CharacterAdded)에만 맡긴다
+					actor.respawnAt = math.huge
 				end
 			end)
 		end)

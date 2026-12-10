@@ -22,6 +22,14 @@ CombatService.onKo = nil
 
 local jobs = {}
 
+-- 가드를 올린 채 공격/스킬/궁극기/대시로 풀 때도 재가드 쿨다운을 건다(퍼펙트 창 반복 우회 방지)
+local function dropGuard(actor, now)
+	if actor.guardUntil ~= 0 then
+		actor.guardReadyAt = now + Config.Combat.GuardCooldown
+	end
+	actor.guardUntil = 0
+end
+
 local function vec(v)
 	return { v.X, v.Y, v.Z }
 end
@@ -268,6 +276,7 @@ function CombatService.damage(attacker, victim, amount, opts)
 					attacker = attacker.id,
 					victim = victim.id,
 					position = vec(victimPos),
+					direction = vec(direction),
 				})
 				return "perfect"
 			end
@@ -296,6 +305,7 @@ function CombatService.damage(attacker, victim, amount, opts)
 			victim = victim.id,
 			amount = amount,
 			position = vec(victimPos),
+			direction = vec(direction),
 		})
 	else
 		local stun = opts.stun or ((tier == "light") and cfg.HitStun or cfg.FinisherStun)
@@ -352,7 +362,7 @@ function CombatService.attack(actor)
 	local index = actor.combo
 	local isFinisher = index >= cfg.ComboHits
 	actor.attackReadyAt = now + (isFinisher and cfg.FinisherRecovery or cfg.AttackCooldown)
-	actor.guardUntil = 0
+	dropGuard(actor, now)
 
 	local target = nearestInCone(actor, kit.m1.range)
 	local swingLook, origin = lookVector(actor)
@@ -549,7 +559,7 @@ function CombatService.skill(actor)
 	end
 	local dmgMul, cdMul = SlotService.mods(actor)
 	actor.skillReadyAt[slot] = now + skill.cd * cdMul
-	actor.guardUntil = 0
+	dropGuard(actor, now)
 	actor.combo = 0
 	local look = lookVector(actor)
 	local windup = skill.windup or 0
@@ -601,7 +611,7 @@ function CombatService.ult(actor)
 
 	local dmgMul = SlotService.mods(actor)
 	actor.ultGauge = 0
-	actor.guardUntil = 0
+	dropGuard(actor, now)
 	actor.combo = 0
 	actor.cutsceneUntil = now + ult.duration
 	actor.invulnUntil = math.max(actor.invulnUntil, now + ult.duration + Config.Combat.UltInvulnPad)
@@ -689,11 +699,8 @@ end
 function CombatService.guard(actor, pressed)
 	local now = Roster.now()
 	if not pressed then
-		-- 가드를 실제로 올렸다 내릴 때만 재가드 쿨다운 시작
-		if actor.guardUntil > now then
-			actor.guardReadyAt = now + Config.Combat.GuardCooldown
-		end
-		actor.guardUntil = 0
+		-- 가드를 실제로 올렸다 내릴 때(자연 만료 포함)만 재가드 쿨다운 시작
+		dropGuard(actor, now)
 		return true
 	end
 	local ok = CombatService.canAct(actor)
@@ -703,6 +710,11 @@ function CombatService.guard(actor, pressed)
 	-- 이미 가드 중이면 guardStart 를 갱신하지 않는다(퍼펙트 창 무한 연장 방지)
 	if actor.guardUntil > now then
 		return true
+	end
+	if actor.guardUntil ~= 0 then
+		-- GuardMaxHold 로 자연 만료된 뒤 다시 누른 경우: 만료 시점부터 쿨다운
+		actor.guardReadyAt = math.max(actor.guardReadyAt or 0, actor.guardUntil + Config.Combat.GuardCooldown)
+		actor.guardUntil = 0
 	end
 	if now < (actor.guardReadyAt or 0) then
 		return false, "cooldown"
@@ -723,7 +735,7 @@ function CombatService.dash(actor, direction)
 	end
 	actor.dashReadyAt = now + Config.Combat.DashCooldown
 	actor.invulnUntil = math.max(actor.invulnUntil, now + Config.Combat.DashInvuln)
-	actor.guardUntil = 0
+	dropGuard(actor, now)
 
 	local dir = direction
 	if type(dir) ~= "table" then

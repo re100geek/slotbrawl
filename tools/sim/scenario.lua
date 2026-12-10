@@ -905,6 +905,8 @@ humanoid2.Died:Fire()
 check("F7 Humanoid.Died(Reset Character) 서버 훅: 최근 타격자에게 KO·스트릭 귀속, 사망자 streak 0",
 	actor2.alive == false and actor1.ko == 1 and actor1.streak == 1 and actor2.streak == 0
 		and Telemetry.last("ko_event").data.reason == "reset")
+check("G3 Reset KO 는 서버 타이머가 되살리지 않음(respawnAt=huge) · Players.RespawnTime = Config.FFA.RespawnTime",
+	actor2.respawnAt == math.huge and G.GAME.Players.RespawnTime == Config.FFA.RespawnTime)
 G.RESPAWN_PLAYER(P2)
 advance(0.4)
 check("F8 새 캐릭터(리스폰) 시 lastHitBy 초기화", actor2.lastHitBy == nil and actor2.alive == true)
@@ -1002,6 +1004,56 @@ check("F17 BotService 의 GuardChance 임의 배율(0.35) 제거 · CombatServic
 		and not string.find(combatSource, "speed * 0.6", 1, true)
 		and Config.Combat.BlastTravel == 0.30 and Config.Combat.GuardWalkMul == 0.6 and Config.Bot.GuardChance == 0.20
 		and Config.Fx.ImpactHold == 0.14 and Config.Fx.SpectatorRange == 80 and Config.Fx.SparkCap == 48)
+
+;(function()
+-- G1: 공격/스킬/대시로 가드를 풀어도 GuardCooldown 이 걸린다(퍼펙트 창 우회 차단)
+setup("elastic_brawler", 6)
+CombatService.guard(actor2, true)
+advance(0.1)
+CombatService.attack(actor2)
+local bypassOk, bypassReason = CombatService.guard(actor2, true)
+advance(Config.Combat.GuardCooldown + 0.05)
+local afterOk = CombatService.guard(actor2, true)
+check("G1 attack 으로 가드 해제 후 즉시 재가드 거부(cooldown) · 쿨다운 뒤 허용",
+	bypassOk == false and bypassReason == "cooldown" and afterOk == true)
+advance(0.6)
+-- G1b: GuardMaxHold 자연 만료 뒤 즉시 재가드도 쿨다운
+setup("elastic_brawler", 6)
+CombatService.guard(actor2, true)
+advance(Config.Combat.GuardMaxHold + 0.01)
+local expireOk = CombatService.guard(actor2, true)
+check("G1b GuardMaxHold 만료 직후 재가드는 쿨다운으로 거부", expireOk == false)
+advance(0.6)
+
+-- G4: onCharacterAdded 가 두 번 불려도 이름표(SB_Tag)는 하나만 남는다
+setup("elastic_brawler", 6)
+FfaService.onCharacterAdded(P2)
+FfaService.onCharacterAdded(P2)
+local tagCount = 0
+for _, d in ipairs(P2.Character.HumanoidRootPart:GetChildren()) do
+	if d.Name == "SB_Tag" then
+		tagCount = tagCount + 1
+	end
+end
+check("G4 onCharacterAdded 중복 호출에도 SB_Tag 1개만 존재", tagCount == 1, tostring(tagCount))
+
+-- G2: 초과 봇 제거 시 컷씬 파트너 해제
+setup("elastic_brawler", 6)
+local oldMin = Config.FFA.MinActors
+local extraBot = BotService.addBot()
+extraBot.cutsceneUntil = Roster.now() + 2
+extraBot.cutscenePartner = actor2
+extraBot.cutsceneCasterId = extraBot.id
+actor2.cutsceneUntil = Roster.now() + 2
+actor2.cutscenePartner = extraBot
+actor2.cutsceneCasterId = extraBot.id
+local abortsBeforeBot = fireCount("Cutscene", function(p) return p.abort == true end)
+BotService.removeBot(extraBot)
+check("G2 컷씬 중 봇 제거: 상대 cutsceneUntil 즉시 해제 + abort 발행",
+	actor2.cutsceneUntil == 0 and actor2.cutscenePartner == nil
+		and fireCount("Cutscene", function(p) return p.abort == true end) == abortsBeforeBot + 1)
+Config.FFA.MinActors = oldMin
+end)()
 
 print("------------------------------------------------------------")
 print(string.format("SLOTBRAWL V2 Step 1 sim: %d passed, %d failed", passed, failed))
