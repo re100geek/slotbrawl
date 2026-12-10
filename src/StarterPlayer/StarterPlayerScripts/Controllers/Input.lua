@@ -93,7 +93,8 @@ function Input.keyLabel(token)
 	if token == nil or token == "" then
 		return "—"
 	end
-	return LABELS[token] or token
+	local label = LABELS[token] or token
+	return #label > 6 and string.sub(label, 1, 6) or label -- 키캡 폭 상한
 end
 
 function Input.getKey(actionId, slot)
@@ -296,7 +297,8 @@ function Input.new(refs, actionRemote, getMoveDirection)
 			return
 		end
 		button.InputBegan:Connect(function(input)
-			if isPress(input) then
+			-- 설정 패널이 열려 있으면 HUD 버튼도 눌리지 않는다(패널 위에서 공격/스킬이 나가지 않게)
+			if isPress(input) and not state.paused then
 				onDown()
 			end
 		end)

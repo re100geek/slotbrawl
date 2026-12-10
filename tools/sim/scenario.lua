@@ -311,6 +311,25 @@ do
 			end
 		end
 	end
+	-- 군락 중심(기둥) 6개가 모두 절벽 구간(여유 15도 포함) 밖
+	local inGap, pillarsN = nil, 0
+	for _, inst in ipairs(props:GetDescendants()) do
+		if string.match(inst.Name, "^LandmarkPillar%d+$") then
+			pillarsN = pillarsN + 1
+			local q = inst.CFrame.Position
+			if ArenaBuilder.inCliffGap(q.X, q.Z, 15) then
+				inGap = inst.Name
+			end
+		end
+	end
+	check("A7f2 외곽 랜드마크 6군락 전부 절벽 구간(+15도) 밖", pillarsN == 6 and inGap == nil, tostring(inGap))
+	local legs = 0
+	for _, inst in ipairs(props:GetDescendants()) do
+		if inst.Parent and string.sub(inst.Parent.Name, 1, 13) == "LandmarkBench" and inst.Name == "Leg" then
+			legs = legs + 1
+		end
+	end
+	check("A7f3 외곽 벤치 6개 모두 다리 2개씩", legs == 12, tostring(legs))
 	check("A7f 외곽 랜드마크 6군락(기둥·캡·배리어2·크레이트2 = 6파트 + 벤치) 담장 안쪽", landmarks == 36 and outside == nil,
 		string.format("landmarks=%d outside=%s", landmarks, tostring(outside)))
 end

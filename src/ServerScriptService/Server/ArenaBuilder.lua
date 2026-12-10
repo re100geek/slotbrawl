@@ -609,9 +609,12 @@ local function buildOuterLandmarks(folder)
 	for i = 1, 6 do
 		local deg = (i - 1) * 60 + 30
 		local base = polar(deg, 100, floorY)
-		if ArenaBuilder.inCliffGap(base.X, base.Z, 10) then
-			deg = deg + 14
+		-- 군락이 절벽 구간(폭 34도) 안이나 가장자리에 걸리지 않게, 군락 폭(약 14도)+여유만큼 벗어날 때까지 돌린다
+		local guard = 0
+		while ArenaBuilder.inCliffGap(base.X, base.Z, 18) and guard < 30 do
+			deg = deg + 3
 			base = polar(deg, 100, floorY)
+			guard = guard + 1
 		end
 		local rot = CFrame.new(base) * CFrame.Angles(0, -math.rad(deg) + math.pi / 2, 0)
 		local pillar = cylinderY({
@@ -655,6 +658,12 @@ local function buildOuterLandmarks(folder)
 			Name = "Back", Color = FFA_COLORS.wood, Material = Enum.Material.WoodPlanks,
 			Size = Vector3.new(7, 1.6, 0.4), CFrame = brot * CFrame.new(0, 2.7, -0.9),
 		}, bench)
+		for _, side in ipairs({ -1, 1 }) do
+			flatPart({
+				Name = "Leg", Color = FFA_COLORS.steel, Material = Enum.Material.Metal,
+				Size = Vector3.new(0.4, 1.5, 1.8), CFrame = brot * CFrame.new(side * 2.9, 0.75, 0),
+			}, bench)
+		end
 	end
 end
 

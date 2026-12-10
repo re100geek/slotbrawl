@@ -1682,7 +1682,8 @@ local function setKeycapText(pill, text)
 	if label then
 		label.Text = text
 	end
-	pill.Size = UDim2.fromOffset(math.max(28, 10 + 7 * #text), 16)
+	-- 긴 키 이름이 슬롯 카드/버튼을 넘치지 않게 폭 상한(58)
+	pill.Size = UDim2.fromOffset(clamp(10 + 7 * #text, 28, 58), 16)
 end
 
 -- labels: { attackButton = "LMB", skillButton = "E", ..., slot1 = "1", ... } (Input.keycapLabels())
@@ -1712,6 +1713,7 @@ function Hud.refreshInputMode(refs, force)
 	local touch = Hud.isTouch()
 	if force or refs.layoutTouch ~= touch then
 		Hud.applyLayout(refs, refs.viewport, touch)
+		Hud.refreshKeys(refs) -- 모드 버튼 문구("지금 PC/모바일")도 함께 갱신
 		return true
 	end
 	return false
@@ -1752,6 +1754,7 @@ function Hud.buildSettings(refs)
 		BackgroundColor3 = COLORS.ink2,
 		BackgroundTransparency = 0.03,
 		Visible = false,
+		Active = true, -- 패널 배경 클릭을 GUI 가 먹어 공격 입력으로 새지 않게 한다
 	})
 	corner(panel, 14)
 	stroke(panel, 3, COLORS.ink)

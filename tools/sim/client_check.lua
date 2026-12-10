@@ -942,6 +942,116 @@ if fxInst then
 	GAME.step(1.0)
 end
 
+-- U57: 비-hit 이벤트의 원거리 VFX 컷(swing/skill_cast/block/perfect/guard_break/dash/skill_fx/blast/ko)
+if fxInst then
+	local function flush()
+		for _ = 1, 100 do
+			fxInst.step(0.05)
+		end
+	end
+	flush()
+	local far, near = { 400, 3, 0 }, { 0, 3, 0 }
+	local events = {
+		{ kind = "swing", kitId = "elastic_brawler", id = "P:900", position = far, direction = { 0, 0, 1 }, finisher = true },
+		{ kind = "skill_cast", kitId = "nitro_striker", id = "P:900", position = far, windup = 0.4 },
+		{ kind = "block", attacker = "P:900", victim = "P:901", position = far },
+		{ kind = "perfect", attacker = "P:900", victim = "P:901", position = far, direction = { 0, 0, 1 } },
+		{ kind = "guard_break", victim = "P:901", position = far },
+		{ kind = "dash", id = "P:900", position = far, direction = { 0, 0, 1 } },
+		{ kind = "skill_fx", kitId = "nitro_striker", id = "P:900", position = far, direction = { 0, 0, 1 }, length = 12 },
+		{ kind = "blast", kitId = "nitro_striker", position = far, radius = 10 },
+		{ kind = "ko", victim = "P:901", position = far },
+	}
+	local leaked, noEvent = {}, true
+	for _, ev in ipairs(events) do
+		local ok = pcall(fxInst.handle, ev)
+		noEvent = noEvent and ok
+		if fxInst.liveParts() > 0 then
+			table.insert(leaked, ev.kind)
+		end
+		flush()
+	end
+	check("U57 비-hit 9종: 먼 교전(400 스터드)은 파티클 0 · 예외 없음", #leaked == 0 and noEvent, table.concat(leaked, ","))
+	local shown = 0
+	for _, ev in ipairs(events) do
+		ev.position = near
+		pcall(fxInst.handle, ev)
+		if fxInst.liveParts() > 0 then
+			shown = shown + 1
+		end
+		flush()
+	end
+	check("U57b 같은 9종이 가까우면 정상 연출(최소 7종 파티클)", shown >= 7, tostring(shown))
+	-- 내가 관여한 교전은 멀어도 연출 유지
+	local selfId = fxInst.localId
+	if selfId then
+		fxInst.handle({ kind = "block", attacker = selfId, victim = "P:901", position = far })
+		check("U57c 내가 관여한 먼 교전은 VFX 유지", fxInst.liveParts() > 0)
+		flush()
+	end
+	-- 상한에서도 내 타격 숫자는 버리지 않는다
+	GAME.step(1.0)
+	local folder = workspace:FindFirstChild("SB_Damage")
+	local before = #folder:GetChildren()
+	for _ = 1, Config.Fx.DamageNumberCap do
+		fxInst.damageNumber(near and Vector3.new(0, 3, 0), 10, false, "light")
+	end
+	fxInst.damageNumber(Vector3.new(0, 3, 0), 10, false, "light")
+	local droppedOther = #folder:GetChildren() - before == Config.Fx.DamageNumberCap
+	fxInst.damageNumber(Vector3.new(0, 3, 0), 33, true, "heavy")
+	check("U57d 숫자 상한(10) 도달 시 남의 숫자는 드롭, 내 타격 숫자는 우선 표시",
+		droppedOther and #folder:GetChildren() - before == Config.Fx.DamageNumberCap + 1)
+	GAME.step(1.0)
+end
+
+-- U58: 키 설정 edge case
+do
+	InputModule.resetDefaults()
+	check("U58 긴 키 이름은 6자로 줄여 키캡 폭 상한(58px) 이내",
+		#InputModule.keyLabel("KeypadMultiply") <= 6 and #InputModule.keyLabel("LeftShift") <= 6)
+	InputModule.setKey("dash", 1, "RightControl")
+	Hud.refreshKeys(gui)
+	local capW = gui.dashButton.keycap.Size.X.Offset
+	check("U58b 긴 키 라벨에도 키캡 폭 28~58", capW >= 28 and capW <= 58, tostring(capW))
+	InputModule.resetDefaults()
+	check("U58c 설정 패널 Active=true(배경 클릭 흡수)", gui.settingsPanel.Active == true)
+	-- 패널이 열린 동안 HUD 버튼 클릭은 서버로 가지 않는다
+	for i = #sent, 1, -1 do
+		sent[i] = nil
+	end
+	Hud.toggleSettings(gui, true)
+	gui.attackButton.button.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+	gui.slotBtn1.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+	local blocked = #sent == 0
+	Hud.toggleSettings(gui, false)
+	GAME.step(0.3)
+	gui.attackButton.button.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+	check("U58d 패널 열림 중 HUD 버튼 차단 · 닫으면 다시 동작", blocked and sent[1] == "attack", table.concat(sent, ","))
+	-- 같은 칸 재지정/2번 칸 비우기/충돌 해소 후 재사용
+	InputModule.setKey("attack", 2, "")
+	local ok2 = InputModule.setKey("skill", 1, "Z")
+	check("U58e 비운 키는 다른 액션이 바로 사용 가능 · 비운 칸 라벨 '—'",
+		ok2 and InputModule.keyLabel(InputModule.getKey("attack", 2)) == "—")
+	InputModule.resetDefaults()
+	-- 모드 전환 시 설정 버튼 문구 갱신
+	UIS.GetLastInputType = function()
+		return Enum.UserInputType.Touch
+	end
+	Hud.inputMode = "auto"
+	G.SET_VIEWPORT(1280, 720)
+	Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+	Hud.refreshInputMode(gui)
+	local touchText = gui.settingsMode.Text
+	UIS.GetLastInputType = function()
+		return Enum.UserInputType.MouseMovement
+	end
+	Hud.refreshInputMode(gui)
+	check("U58f 자동 감지가 바뀌면 모드 버튼 문구(지금 모바일→PC)도 갱신",
+		string.find(touchText, "모바일", 1, true) ~= nil and string.find(gui.settingsMode.Text, "PC", 1, true) ~= nil,
+		touchText .. " / " .. gui.settingsMode.Text)
+	UIS.GetLastInputType = nil
+end
+
 print("------------------------------------------------------------")
 print(string.format("SLOTBRAWL HUD check: %d passed, %d failed", passed, failed))
 if failed > 0 then

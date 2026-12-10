@@ -210,7 +210,9 @@ function Fx.new(refs)
 	local damageLive = 0
 
 	function self.damageNumber(pos, amount, mine, tier)
-		if not amount or amount <= 0 or damageLive >= Config.Fx.DamageNumberCap then
+		-- 상한에 닿아도 내 타격 숫자(mine)는 버리지 않는다(남의 숫자 대신 여유 4칸까지 허용)
+		local cap = Config.Fx.DamageNumberCap + (mine and 4 or 0)
+		if not amount or amount <= 0 or damageLive >= cap then
 			return
 		end
 		damageLive = damageLive + 1
@@ -668,7 +670,8 @@ function Fx.new(refs)
 
 	-- 거리 감쇠: 내가 관여한 타격은 100%, 근처는 거리만큼 줄여서
 	local function relevance(attackerId, victimId, position)
-		if attackerId == localId or victimId == localId then
+		-- nil == nil 로 "내가 관여" 로 오판하지 않게 값이 있을 때만 비교한다
+		if localId ~= nil and (attackerId == localId or victimId == localId) then
 			return 1
 		end
 		local camera = workspace.CurrentCamera
@@ -689,6 +692,8 @@ function Fx.new(refs)
 		local kind = payload.kind
 		local position = toVec(payload.position)
 		local fx = Config.Fx
+		-- 내가 관여하지 않은 먼 교전은 모든 종류의 파티클을 생략한다(소리·내 토스트/플래시는 유지)
+		local far = relevance(payload.attacker or payload.id, payload.victim, position) < fx.FarVfxCut
 
 		if kind == "hit" then
 			local tier = TIER[payload.tier] or "light"
@@ -738,33 +743,41 @@ function Fx.new(refs)
 				end
 			end
 		elseif kind == "swing" then
-			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
-			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
-			local direction = toVec(payload.direction, Vector3.new(0, 0, 1))
-			if kit and kit.swingStyle == "slash" then
-				self.ribbon(position, direction, color, (payload.index or 1) % 2 == 0, payload.finisher)
-			else
-				-- 타격형: 주먹 끝 스파크 + 네온 트레일
-				self.sparks(position + direction * 3, color, payload.finisher and 4 or 2)
-				self.punchTrail(position, direction, color, payload.finisher)
+			if not far then
+				local kit = payload.kitId and KitTable.get(payload.kitId) or nil
+				local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
+				local direction = toVec(payload.direction, Vector3.new(0, 0, 1))
+				if kit and kit.swingStyle == "slash" then
+					self.ribbon(position, direction, color, (payload.index or 1) % 2 == 0, payload.finisher)
+				else
+					-- 타격형: 주먹 끝 스파크 + 네온 트레일
+					self.sparks(position + direction * 3, color, payload.finisher and 4 or 2)
+					self.punchTrail(position, direction, color, payload.finisher)
+				end
 			end
 			self.sfx("swing", position, relevance(payload.attacker or payload.id, nil, position), (payload.finisher and 0.8 or 1) + math.random() * 0.1)
 		elseif kind == "skill_cast" then
 			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
 			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
-			self.charge(position, color, payload.windup)
+			if not far then
+				self.charge(position, color, payload.windup)
+			end
 			self.sfx("swing", position, relevance(payload.id, nil, position), 0.7)
 		elseif kind == "block" then
 			if payload.victim == localId or payload.attacker == localId then
 				self.say("BLOCKED", Hud.COLORS.cream, 0.5)
 			end
-			self.sparks(position, Color3.fromRGB(200, 220, 255), 3)
-			self.flare(position, Color3.fromRGB(200, 220, 255), 2.4)
+			if not far then
+				self.sparks(position, Color3.fromRGB(200, 220, 255), 3)
+				self.flare(position, Color3.fromRGB(200, 220, 255), 2.4)
+			end
 			self.sfx("block", position, relevance(payload.attacker, payload.victim, position))
 			elseif kind == "perfect" then
 			local blue = Color3.fromRGB(120, 210, 255)
-			self.sparks(position, blue, 6)
-			self.guardWave(position, blue, toVec(payload.direction, Vector3.new(0, 0, 1)))
+			if not far then
+				self.sparks(position, blue, 6)
+				self.guardWave(position, blue, toVec(payload.direction, Vector3.new(0, 0, 1)))
+			end
 			self.sfx("perfect", position, relevance(payload.attacker, payload.victim, position))
 			if payload.victim == localId then
 				self.flashColor(Color3.fromRGB(120, 220, 255), 0.28)
@@ -778,37 +791,47 @@ function Fx.new(refs)
 			if payload.victim == localId then
 				self.say("GUARD BREAK", Hud.COLORS.red, 0.8)
 			end
-			self.sparks(position, Color3.fromRGB(255, 160, 90), 5)
-			self.flare(position, Color3.fromRGB(255, 160, 90), 3.4)
+			if not far then
+				self.sparks(position, Color3.fromRGB(255, 160, 90), 5)
+				self.flare(position, Color3.fromRGB(255, 160, 90), 3.4)
+			end
 			self.sfx("guardBreak", position, relevance(nil, payload.victim, position))
 			elseif kind == "dash" then
-			self.dust(position - Vector3.new(0, 2.8, 0), 4)
+			if not far then
+				self.dust(position - Vector3.new(0, 2.8, 0), 4)
+			end
 			self.sfx("dash", position, relevance(payload.id, nil, position))
 		elseif kind == "skill_fx" then
 			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
 			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
 			local direction = toVec(payload.direction, Vector3.new(0, 0, 1))
-			self.trail(position, direction, payload.length or 10, color)
+			if not far then
+				self.trail(position, direction, payload.length or 10, color)
+				self.dust(position - Vector3.new(0, 2.8, 0), 3)
+			end
 			if payload.id == localId then
 				self.shake(fx.Shake.light, fx.FovPunch.light)
 			end
-			self.dust(position - Vector3.new(0, 2.8, 0), 3)
 		elseif kind == "blast" then
 			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
 			local color = kit and kit.color or Color3.fromRGB(255, 160, 60)
 			local ground = position - Vector3.new(0, 2.8, 0)
-			self.ring(ground, color, payload.radius or 9)
-			self.crater(ground, 10, nil)
-			self.dust(ground, 6)
-			self.dome(ground + Vector3.new(0, 0.5, 0), color, (payload.radius or 9) * 0.8, 0.4)
+			if not far then
+				self.ring(ground, color, payload.radius or 9)
+				self.crater(ground, 10, nil)
+				self.dust(ground, 6)
+				self.dome(ground + Vector3.new(0, 0.5, 0), color, (payload.radius or 9) * 0.8, 0.4)
+			end
 			local weight = relevance(nil, nil, position)
 			self.sfx("hitHeavy", position, weight, 0.75)
 			if weight > 0 then
 				self.shake(fx.Shake.heavy * weight, fx.FovPunch.heavy * weight)
 			end
 		elseif kind == "ko" then
-			self.sparks(position, Color3.fromRGB(255, 255, 255), 6)
-			self.dust(position - Vector3.new(0, 2.8, 0), 5)
+			if not far then
+				self.sparks(position, Color3.fromRGB(255, 255, 255), 6)
+				self.dust(position - Vector3.new(0, 2.8, 0), 5)
+			end
 			if payload.victim == localId then
 				self.flashColor(Color3.fromRGB(20, 20, 30), 0.55)
 				self.say("KO!", Hud.COLORS.red, 1.2)
