@@ -115,6 +115,12 @@ local function ensureTag(actor)
 		gui.MaxDistance = 140
 		gui.LightInfluence = 0
 	end)
+	-- 본인 머리 위에는 이름/HP바를 띄우지 않는다(HUD 에 이미 있고 카메라를 가린다). 상대에게만 보인다.
+	if actor.player then
+		pcall(function()
+			gui.PlayerToHideFrom = actor.player
+		end)
+	end
 	gui.Parent = adornee
 
 	local nameLabel = Instance.new("TextLabel")
@@ -404,6 +410,13 @@ function FfaService.start()
 end
 
 function FfaService.onPlayerAdded(player)
+	-- 정원 초과(사람 MaxPlayers 명)는 입장 거부. 봇은 항상 사람에게 자리를 비켜 준다(BotService.sync).
+	if not Roster.actorForPlayer(player) and humanCount() >= Config.FFA.MaxPlayers then
+		pcall(function()
+			player:Kick("Server is full")
+		end)
+		return nil
+	end
 	local actor = Roster.addPlayer(player)
 	if #actor.slots == 0 then
 		SlotService.onJoin(actor)
@@ -482,9 +495,11 @@ function FfaService.onCharacterAdded(player)
 end
 
 local function sendStates()
+	-- 순위는 틱당 한 번만 정렬하고 모든 시청자 스냅샷이 공유한다(24명 × 5Hz 에서도 정렬 1회)
+	local ranking = Roster.ffaRanking()
 	for _, actor in ipairs(Roster.all()) do
 		if actor.player then
-			local snapshot = Roster.ffaSnapshot(actor.player)
+			local snapshot = Roster.ffaSnapshot(actor.player, ranking)
 			snapshot.rollIn = SlotService.timeToRoll()
 			snapshot.rollInterval = Config.SlotRoll.Interval
 			Net.fire(actor.player, "State", snapshot)

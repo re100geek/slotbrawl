@@ -42,6 +42,8 @@ local function moveDirection()
 end
 
 Input.new(refs, actionRemote, moveDirection)
+-- ⚙ 키 설정 패널: 리바인드 결과는 PC 핫바 키캡 배지에 즉시 반영된다
+Hud.bindSettings(refs, Input)
 
 stateRemote.OnClientEvent:Connect(function(state)
 	Hud.update(refs, state)
@@ -74,6 +76,25 @@ local function setupCamera()
 	end
 end
 
+-- 본인 머리 위 이름표/HP바는 숨긴다(서버가 PlayerToHideFrom 으로 이미 가리지만, 구버전 엔진 대비 이중 안전장치)
+local function hideOwnTag(character)
+	local hrp = character:WaitForChild("HumanoidRootPart", 5)
+	if not hrp then
+		return
+	end
+	local function hide(child)
+		if child.Name == "SB_Tag" then
+			pcall(function()
+				child.Enabled = false
+			end)
+		end
+	end
+	for _, child in ipairs(hrp:GetChildren()) do
+		hide(child)
+	end
+	hrp.ChildAdded:Connect(hide)
+end
+
 -- 사망/리스폰 때 컷씬이 카메라를 쥔 채 남지 않도록 즉시 복원한다(안전장치 ②)
 local function watchCharacter(character)
 	local humanoid = character:WaitForChild("Humanoid", 5)
@@ -82,6 +103,7 @@ local function watchCharacter(character)
 			cutscene.abort()
 		end)
 	end
+	task.spawn(hideOwnTag, character)
 end
 
 player.CharacterAdded:Connect(function(character)
@@ -117,7 +139,12 @@ end
 watchViewport()
 pcall(function()
 	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchViewport)
-	game:GetService("UserInputService"):GetPropertyChangedSignal("TouchEnabled"):Connect(relayout)
+	local uis = game:GetService("UserInputService")
+	uis:GetPropertyChangedSignal("TouchEnabled"):Connect(relayout)
+	-- 마지막 입력 장치가 바뀌면(마우스 ↔ 터치) PC 핫바 / 모바일 버튼을 즉시 바꾼다
+	uis.LastInputTypeChanged:Connect(function()
+		Hud.refreshInputMode(refs)
+	end)
 	game:GetService("GuiService"):GetPropertyChangedSignal("TopbarInset"):Connect(relayout)
 end)
 

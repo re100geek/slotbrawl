@@ -450,8 +450,8 @@ function Roster.rankOf(actor)
 end
 
 -- V2 FFA HUD 스냅샷. rollIn(다음 글로벌 롤까지 초)은 SlotService 소유라 FfaService 가 채운다.
-function Roster.ffaSnapshot(viewer)
-	local now = Roster.now()
+-- FFA 순위표(KO > 스트릭 > 이름). 24명이어도 HUD 틱당 한 번만 정렬하도록 호출부가 결과를 재사용한다.
+function Roster.ffaRanking()
 	local list = Roster.all()
 	table.sort(list, function(a, b)
 		if a.ko == b.ko then
@@ -462,15 +462,29 @@ function Roster.ffaSnapshot(viewer)
 		end
 		return a.ko > b.ko
 	end)
+	return list
+end
+
+-- ranking 을 넘기면 다시 정렬하지 않는다. board 는 상위 Config.FFA.BoardRows 명만 담고,
+-- 내 순위/총원은 mine.rank · count 로 따로 준다(클라이언트가 "내 순위" 한 줄로 요약).
+function Roster.ffaSnapshot(viewer, ranking)
+	local now = Roster.now()
+	local list = ranking or Roster.ffaRanking()
+	local rows = Config.FFA.BoardRows or 5
 	local board = {}
+	local myRank = nil
 	for index, actor in ipairs(list) do
-		if index <= 5 then
+		local isMe = viewer ~= nil and actor.player == viewer
+		if isMe then
+			myRank = index
+		end
+		if index <= rows then
 			table.insert(board, {
 				name = actor.name,
 				ko = actor.ko,
 				streak = actor.streak,
 				isBot = actor.isBot,
-				isMe = viewer ~= nil and actor.player == viewer,
+				isMe = isMe,
 			})
 		end
 	end
@@ -494,6 +508,7 @@ function Roster.ffaSnapshot(viewer)
 			synergy = me.synergy,
 			inCutscene = now < me.cutsceneUntil,
 			respawnIn = me.alive and 0 or math.max(0, me.respawnAt - now),
+			rank = myRank,
 		}
 	end
 	return {

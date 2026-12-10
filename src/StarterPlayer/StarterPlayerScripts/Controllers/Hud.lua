@@ -15,6 +15,12 @@
 	  하단       : 데스크톱·가로 = 가운데 스킬 핫바(키캡 배지)
 	               세로       = 오른쪽 아래 2열 클러스터(엄지 반경, 점프 버튼 회피)
 
+	키 설정/입력 감지
+	  ⚙ 버튼(왼쪽, 슬롯 바 아래 줄) → PC 조작키 패널(리바인드 · 기본값 초기화 · 입력 UI 자동/PC/모바일 수동 전환).
+	  입력 UI 는 UserInputService:GetLastInputType() 으로 자동 판별한다: 키보드/마우스를 쓰면 PC 하단 핫바(+키캡),
+	  터치를 쓰면 모바일 우하단 버튼. 터치스크린 노트북·작은 스튜디오 창에서도 마지막 입력 기준으로 바뀐다.
+	순위표: 우상단(KO 칩 아래) 상위 5명 + 내 순위 한 줄. 공간이 없으면 접고 KO 칩 안의 "#순위 / 인원"만 보인다.
+
 	강조: 키캡 배지 · 쿨다운 베일/바늘 · 궁극기 차오름 · 희귀도 프레임 글로우 · x2/x3 시너지 배지
 ]]
 
@@ -221,11 +227,65 @@ function Hud.topInset()
 	return 0
 end
 
-function Hud.isTouch()
-	local ok, v = pcall(function()
-		return UserInputService.TouchEnabled
+-- 상단바 실제 높이와 GetGuiInset 의 차이(+여유). 새 상단바에서는 GetGuiInset 이 실제보다 작아
+-- ROLL 타이머가 상단바에 잘리는 일이 있었다. 이 값만큼 상단 한 줄을 더 내린다(0~40).
+function Hud.topbarExtra()
+	local ok, extra = pcall(function()
+		local rect = GuiService.TopbarInset
+		local applied = GuiService:GetGuiInset().Y
+		return rect.Max.Y - applied
 	end)
-	return ok and v == true
+	if ok and type(extra) == "number" then
+		return clamp(math.floor(extra + 0.5), 0, 40)
+	end
+	return 0
+end
+
+-- 입력 UI 선택: "auto"(마지막 입력 기준) | "pc" | "touch". ⚙ 패널에서 바꾼다.
+Hud.inputMode = "auto"
+local lastKnownTouch = nil
+
+local PC_INPUT_TYPES = {
+	"Keyboard", "MouseButton1", "MouseButton2", "MouseButton3", "MouseWheel", "MouseMovement",
+}
+
+-- 마지막 입력이 터치면 true, 키보드/마우스면 false. 그 외(게임패드·포커스 등)는 직전 판정을 유지한다.
+function Hud.detectTouch()
+	local ok, last = pcall(function()
+		return UserInputService:GetLastInputType()
+	end)
+	if ok and last ~= nil then
+		if last == Enum.UserInputType.Touch then
+			lastKnownTouch = true
+		else
+			for _, name in ipairs(PC_INPUT_TYPES) do
+				if last == Enum.UserInputType[name] then
+					lastKnownTouch = false
+					break
+				end
+			end
+		end
+	end
+	if lastKnownTouch == nil then
+		-- 아직 입력이 없을 때: 키보드가 없고 터치만 되는 기기(폰·태블릿)만 모바일로 본다
+		local okT, touchEnabled = pcall(function()
+			return UserInputService.TouchEnabled
+		end)
+		local okK, keyboard = pcall(function()
+			return UserInputService.KeyboardEnabled
+		end)
+		return okT and touchEnabled == true and not (okK and keyboard == true)
+	end
+	return lastKnownTouch
+end
+
+function Hud.isTouch()
+	if Hud.inputMode == "touch" then
+		return true
+	elseif Hud.inputMode == "pc" then
+		return false
+	end
+	return Hud.detectTouch()
 end
 
 ----------------------------------------------------------------- 레이아웃 계산
@@ -299,7 +359,7 @@ function Hud.metrics(viewport, touch)
 
 	if mode == "desktop" then
 		M.scale = clamp(math.min(w / 1280, availH / 700), 0.75, 1.6)
-		M.side, M.top, M.bottom = sc(14), sc(10), sc(14)
+		M.side, M.top, M.bottom = sc(14), sc(14), sc(14)
 		M.statusH, M.timerH, M.koH = sc(68), sc(68), sc(68)
 		M.statusW, M.koW = sc(224), sc(152)
 		M.cardW, M.cardH, M.cardGap = sc(150), sc(64), sc(6)
@@ -308,7 +368,7 @@ function Hud.metrics(viewport, touch)
 		M.slotGapY = sc(8)
 	elseif mode == "portrait" then
 		M.scale = 1
-		M.side, M.top, M.bottom = 10, 8, 12
+		M.side, M.top, M.bottom = 10, 12, 12
 		M.statusH, M.timerH, M.koH = 56, 56, 56
 		M.statusW, M.koW = 142, 90
 		M.cardH, M.cardGap = 56, 6
@@ -319,7 +379,7 @@ function Hud.metrics(viewport, touch)
 	else
 		-- 세로 여유가 커도 부채꼴이 화면 가운데 문구 영역을 잠식하지 않도록 폭으로도 제한
 		M.scale = clamp(math.min(availH / 346, (w / 2 - 60) / 250), 0.9, 1.3)
-		M.side, M.top, M.bottom = 10, 6, 8
+		M.side, M.top, M.bottom = 10, 10, 8
 		M.statusH, M.timerH, M.koH = sc(48), sc(48), sc(48)
 		M.statusW, M.koW = sc(156), sc(110)
 		M.cardW, M.cardH, M.cardGap = sc(100), sc(50), 5
@@ -327,6 +387,10 @@ function Hud.metrics(viewport, touch)
 		M.bannerH = sc(30)
 		M.slotGapY = 6
 	end
+
+	-- 상단바가 GetGuiInset 보다 크면 그만큼 더 내린다(ROLL 타이머 잘림 방지)
+	M.extraTop = Hud.topbarExtra()
+	M.top = M.top + M.extraTop
 
 	-- 슬롯 폭 자동 축소: 3장 + 바 패딩이 화면 안에 들어오게
 	local fitCard = math.floor((w - M.side * 2 - 8 - M.cardGap * 2) / 3)
@@ -435,6 +499,29 @@ function Hud.metrics(viewport, touch)
 			}
 		end
 	end
+
+	-- ⚙ 설정 버튼: 왼쪽 가장자리, 슬롯 바 아래 줄(배너 줄). 위 줄은 상태 패널·슬롯 바가 쓴다.
+	M.gearSize = touch and 44 or math.max(36, sc(40))
+	M.gear = { x = M.side, y = M.bannerY, w = M.gearSize, h = M.gearSize }
+	-- 가운데 흐름 문구는 ⚙ 와 좌우 대칭으로 폭을 줄인다
+	M.flowLimitW = math.max(60, w - 2 * (M.gear.x + M.gear.w + 8))
+
+	-- 순위표: KO 칩 아래 우측. 슬롯 바·가운데 문구·버튼과 겹치면 접는다(KO 칩의 "#순위 / 인원" 이 요약을 대신한다)
+	local rowH = touch and 16 or math.max(16, sc(19))
+	M.boardW = touch and 150 or math.max(150, sc(176))
+	M.boardRowH, M.boardHdr = rowH, rowH + 4
+	local rows = (Config.FFA.BoardRows or 5) + 1 -- 상위 N + 내 순위 줄
+	M.boardMaxH = M.boardHdr + rows * rowH + 8
+	M.board = { x = w - M.side - M.boardW, y = M.topY + M.koH + 6, w = M.boardW, h = M.boardMaxH }
+	local clearLeft = w / 2 + math.max(M.slotBarW / 2, 150) + 8
+	local shown = M.board.x >= clearLeft and M.board.y + M.board.h <= availH - 8
+	for _, r in ipairs(M.btnRects) do
+		if r.x < M.board.x + M.board.w + 4 and M.board.x < r.x + r.w + 4
+			and r.y < M.board.y + M.board.h + 4 and M.board.y < r.y + r.h + 4 then
+			shown = false
+		end
+	end
+	M.boardShown = shown
 	return M
 end
 
@@ -937,11 +1024,22 @@ function Hud.build(parentGui)
 	refs.koChip = koChip
 	refs.koLabel = textLabel(koChip, {
 		Name = "KoLabel",
-		Size = UDim2.new(1, -6, 1, 0),
+		Size = UDim2.new(1, -6, 0.56, 0),
+		Position = UDim2.new(0, 3, 0.04, 0),
 		Font = Enum.Font.FredokaOne,
 		Text = "KO 0 · 0",
 		TextColor3 = COLORS.ink,
 		TextSize = 15,
+	})
+	-- 내 순위 요약("#4 / 16"): 순위표가 접혀 있어도 항상 보인다
+	refs.rankLabel = textLabel(koChip, {
+		Name = "RankLabel",
+		Size = UDim2.new(1, -6, 0.36, 0),
+		Position = UDim2.new(0, 3, 0.6, 0),
+		Font = Enum.Font.GothamBold,
+		Text = "#- / -",
+		TextColor3 = COLORS.turquoiseDark,
+		TextSize = 11,
 	})
 
 	-- 슬롯 바 -------------------------------------------------------------
@@ -1009,6 +1107,69 @@ function Hud.build(parentGui)
 	refs.comboCount = 0
 	refs.comboUntil = 0
 
+	-- ⚙ 설정 버튼 ----------------------------------------------------------
+	local gear = Instance.new("TextButton")
+	gear.Name = "settingsButton"
+	gear.AutoButtonColor = false
+	gear.BorderSizePixel = 0
+	gear.BackgroundColor3 = COLORS.ink2
+	gear.BackgroundTransparency = 0.12
+	gear.Font = Enum.Font.GothamBold
+	gear.Text = "⚙"
+	gear.TextSize = 22
+	gear.TextColor3 = COLORS.cream
+	gear.Parent = root
+	corner(gear, 12)
+	stroke(gear, 2, COLORS.ink)
+	pressFeel(gear)
+	refs.gearButton = gear
+	gear.Activated:Connect(function()
+		Hud.toggleSettings(refs)
+	end)
+
+	-- 순위표(상위 N + 내 순위 줄) ---------------------------------------------
+	local board = frame(root, {
+		Name = "boardPanel",
+		BackgroundColor3 = COLORS.ink2,
+		BackgroundTransparency = 0.2,
+	})
+	corner(board, 10)
+	stroke(board, 2, COLORS.ink)
+	refs.boardPanel = board
+	refs.boardHeader = textLabel(board, {
+		Name = "Header",
+		Position = UDim2.fromOffset(8, 2),
+		Size = UDim2.new(1, -16, 0, 16),
+		TextSize = 11,
+		TextColor3 = COLORS.cream,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = "RANKING",
+	})
+	refs.boardRows = {}
+	for i = 1, (Config.FFA.BoardRows or 5) + 1 do
+		local row = frame(board, {
+			Name = "Row" .. i,
+			BackgroundColor3 = COLORS.gold,
+			BackgroundTransparency = 1,
+			Visible = false,
+		})
+		corner(row, 5)
+		local rank = textLabel(row, {
+			Name = "Rank", Size = UDim2.new(0, 26, 1, 0), Position = UDim2.fromOffset(4, 0),
+			TextSize = 11, TextColor3 = COLORS.steel, TextXAlignment = Enum.TextXAlignment.Left,
+		})
+		local name = textLabel(row, {
+			Name = "Name", Size = UDim2.new(1, -66, 1, 0), Position = UDim2.fromOffset(30, 0),
+			TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
+		})
+		local ko = textLabel(row, {
+			Name = "Ko", AnchorPoint = Vector2.new(1, 0), Size = UDim2.new(0, 32, 1, 0), Position = UDim2.new(1, -4, 0, 0),
+			TextSize = 11, TextColor3 = COLORS.gold, TextXAlignment = Enum.TextXAlignment.Right,
+		})
+		refs.boardRows[i] = { row = row, rank = rank, name = name, ko = ko }
+	end
+
+	Hud.buildSettings(refs)
 	return refs
 end
 
@@ -1022,6 +1183,8 @@ function Hud.applyLayout(refs, viewport, touch)
 	end
 	local M = Hud.metrics(viewport, touch)
 	refs.metrics = M
+	refs.viewport = viewport
+	refs.layoutTouch = touch
 	refs.layoutName = M.mode
 	refs.keycapsOn = M.keycaps
 
@@ -1099,6 +1262,11 @@ function Hud.applyLayout(refs, viewport, touch)
 				limit = math.min(limit, 2 * (r.x - 8 - M.w / 2))
 			end
 		end
+		-- ⚙ 버튼과 같은 줄이면 좌우 대칭으로 줄여 겹치지 않게 한다
+		local g = M.gear
+		if g and g.y < y + h + 4 and y < g.y + g.h + 4 then
+			limit = math.min(limit, M.flowLimitW)
+		end
 		return math.max(60, math.min(want, limit))
 	end
 	local bannerW = math.min(M.w - M.side * 2, M.slotBarW)
@@ -1106,7 +1274,40 @@ function Hud.applyLayout(refs, viewport, touch)
 	place(refs.banner, 0.5, 0, 0, M.bannerY, flowWidth(M.bannerY, M.bannerH, bannerW), M.bannerH)
 	place(refs.centerInfo, 0.5, 0, 0, M.centerY, flowWidth(M.centerY, 28, infoW), 28)
 	place(refs.comboBox, 0.5, 0, 0, M.comboY, flowWidth(M.comboY, 26, infoW), 26)
+
+	-- ⚙ 버튼 · 순위표 · 설정 패널
+	if refs.gearButton then
+		place(refs.gearButton, 0, 0, M.gear.x, M.gear.y, M.gearSize, M.gearSize)
+		refs.gearButton.TextSize = math.max(18, math.floor(M.gearSize * 0.55))
+	end
+	Hud.layoutBoard(refs)
+	if refs.settingsPanel then
+		local panelW = math.min(M.w - 20, 460)
+		local panelH = math.min(M.h - 16, 470)
+		place(refs.settingsPanel, 0.5, 0.5, 0, 0, panelW, panelH)
+	end
 	return M
+end
+
+-- 순위표 위치/높이/행 배치(보이는 행 수에 맞춰 높이를 줄인다)
+function Hud.layoutBoard(refs)
+	local M = refs and refs.metrics
+	if not M or not refs.boardPanel then
+		return
+	end
+	local rowsShown = refs.boardRowsShown or 0
+	local height = M.boardHdr + rowsShown * M.boardRowH + 8
+	place(refs.boardPanel, 0, 0, M.board.x, M.board.y, M.boardW, height)
+	refs.boardPanel.Visible = M.boardShown and rowsShown > 0
+	refs.boardHeader.TextSize = M.touch and 10 or math.max(11, math.floor(M.boardRowH * 0.6))
+	local topShown = refs.boardTopShown or 0
+	for i, r in ipairs(refs.boardRows) do
+		local slot = (i <= (Config.FFA.BoardRows or 5)) and i or (topShown + 1)
+		r.row.Position = UDim2.fromOffset(4, M.boardHdr + (slot - 1) * M.boardRowH)
+		r.row.Size = UDim2.new(1, -8, 0, M.boardRowH)
+		local size = M.touch and 10 or math.max(11, math.floor(M.boardRowH * 0.6))
+		r.rank.TextSize, r.name.TextSize, r.ko.TextSize = size, size, size
+	end
 end
 
 ----------------------------------------------------------------- 갱신
@@ -1173,6 +1374,7 @@ function Hud.update(refs, state)
 	ultBtn.charge.Size = UDim2.fromScale(1, ult / gaugeMax)
 
 	refs.koLabel.Text = string.format("KO %d · %d", me.ko or 0, me.streak or 0)
+	Hud.updateBoard(refs, state)
 
 	-- 슬롯 카드
 	local synergy = me.synergy or {}
@@ -1423,6 +1625,320 @@ function Hud.step(refs, dt)
 				card.button.Rotation = (refs.spinIndex % 2 == 0) and 2.5 or -2.5
 			end
 		end
+	end
+end
+
+----------------------------------------------------------------- 순위표 갱신
+-- 상위 N명 + (내가 밖이면) 내 순위 한 줄. 서버가 board 를 N명으로 잘라 보내므로 24명이어도 행 수는 N+1 이다.
+function Hud.updateBoard(refs, state)
+	if not refs or not refs.boardRows then
+		return
+	end
+	local me = state.me
+	local limit = Config.FFA.BoardRows or 5
+	local list = state.board or {}
+	local myRank = me and me.rank or nil
+	refs.rankLabel.Text = myRank and string.format("#%d / %d", myRank, math.max(myRank, state.count or myRank)) or "#- / -"
+
+	local topShown, meInTop = 0, false
+	for i = 1, limit do
+		local entry, r = list[i], refs.boardRows[i]
+		if entry then
+			topShown = i
+			r.row.Visible = true
+			r.rank.Text = tostring(i)
+			r.name.Text = entry.name
+			r.ko.Text = tostring(entry.ko)
+			r.row.BackgroundTransparency = entry.isMe and 0.7 or 1
+			r.name.TextColor3 = entry.isMe and COLORS.gold or (entry.isBot and COLORS.steel or COLORS.paper)
+			meInTop = meInTop or entry.isMe == true
+		else
+			r.row.Visible = false
+		end
+	end
+	local extra = refs.boardRows[limit + 1]
+	local shown = topShown
+	if myRank and myRank > limit and not meInTop and extra then
+		shown = topShown + 1
+		extra.row.Visible = true
+		extra.rank.Text = "#" .. tostring(myRank)
+		extra.name.Text = "YOU"
+		extra.ko.Text = tostring(me.ko or 0)
+		extra.row.BackgroundTransparency = 0.7
+		extra.name.TextColor3 = COLORS.gold
+	elseif extra then
+		extra.row.Visible = false
+	end
+	refs.boardTopShown, refs.boardRowsShown = topShown, shown
+	Hud.layoutBoard(refs)
+end
+
+----------------------------------------------------------------- 키캡 · 입력 모드
+local function setKeycapText(pill, text)
+	if not pill then
+		return
+	end
+	local label = pill:FindFirstChild("KeyText")
+	if label then
+		label.Text = text
+	end
+	pill.Size = UDim2.fromOffset(math.max(28, 10 + 7 * #text), 16)
+end
+
+-- labels: { attackButton = "LMB", skillButton = "E", ..., slot1 = "1", ... } (Input.keycapLabels())
+function Hud.setKeycaps(refs, labels)
+	if not refs or not labels then
+		return
+	end
+	refs.keycapLabels = labels
+	for _, name in ipairs({ "attackButton", "skillButton", "ultButton", "guardButton", "dashButton" }) do
+		local b = refs[name]
+		if b and labels[name] then
+			setKeycapText(b.keycap, labels[name])
+		end
+	end
+	for i, card in ipairs(refs.slotCards or {}) do
+		if labels["slot" .. i] then
+			setKeycapText(card.keycap, labels["slot" .. i])
+		end
+	end
+end
+
+-- 입력 모드(자동/PC/모바일)를 반영해 레이아웃이 달라져야 하면 다시 계산한다
+function Hud.refreshInputMode(refs, force)
+	if not refs or not refs.viewport then
+		return false
+	end
+	local touch = Hud.isTouch()
+	if force or refs.layoutTouch ~= touch then
+		Hud.applyLayout(refs, refs.viewport, touch)
+		return true
+	end
+	return false
+end
+
+function Hud.setInputMode(refs, mode)
+	if mode ~= "pc" and mode ~= "touch" then
+		mode = "auto"
+	end
+	Hud.inputMode = mode
+	Hud.refreshInputMode(refs, true)
+	Hud.refreshKeys(refs)
+end
+
+----------------------------------------------------------------- PC 조작키 설정 패널
+local ROW_H = 36
+local MODE_CYCLE = { auto = "pc", pc = "touch", touch = "auto" }
+
+local function settingsButton(parent, props)
+	local b = Instance.new("TextButton")
+	b.AutoButtonColor = false
+	b.BorderSizePixel = 0
+	b.BackgroundColor3 = COLORS.ink
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 13
+	b.TextColor3 = COLORS.paper
+	b.Text = ""
+	apply(b, props)
+	b.Parent = parent
+	corner(b, 8)
+	stroke(b, 1, COLORS.steel).Transparency = 0.5
+	return b
+end
+
+function Hud.buildSettings(refs)
+	local panel = frame(refs.root, {
+		Name = "settingsPanel",
+		BackgroundColor3 = COLORS.ink2,
+		BackgroundTransparency = 0.03,
+		Visible = false,
+	})
+	corner(panel, 14)
+	stroke(panel, 3, COLORS.ink)
+	refs.settingsPanel = panel
+	refs.settingsOpen = false
+
+	textLabel(panel, {
+		Name = "Title", Position = UDim2.fromOffset(14, 8), Size = UDim2.new(1, -70, 0, 26),
+		Font = Enum.Font.FredokaOne, TextSize = 17, TextColor3 = COLORS.cream,
+		TextXAlignment = Enum.TextXAlignment.Left, Text = "PC 조작키 설정",
+	})
+	local close = settingsButton(panel, {
+		Name = "CloseButton", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 6),
+		Size = UDim2.fromOffset(40, 30), Text = "X", BackgroundColor3 = COLORS.redDark,
+	})
+	close.Activated:Connect(function()
+		Hud.toggleSettings(refs, false)
+	end)
+	refs.settingsClose = close
+
+	local rows = Instance.new("ScrollingFrame")
+	rows.Name = "Rows"
+	rows.BackgroundTransparency = 1
+	rows.BorderSizePixel = 0
+	rows.Position = UDim2.fromOffset(8, 44)
+	rows.Size = UDim2.new(1, -16, 1, -134)
+	rows.ScrollBarThickness = 6
+	rows.CanvasSize = UDim2.fromOffset(0, 8 * ROW_H + 4)
+	rows.Parent = panel
+	refs.settingsRows = rows
+
+	refs.settingsMsg = textLabel(panel, {
+		Name = "Message", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 14, 1, -52),
+		Size = UDim2.new(1, -28, 0, 36), TextSize = 12, TextWrapped = true, TextColor3 = COLORS.steel,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = "칸을 눌러 새 키 입력 · Esc 취소 · Backspace 로 2번 칸 비우기 · 마우스 버튼은 패널 밖을 클릭",
+	})
+
+	local reset = settingsButton(panel, {
+		Name = "ResetButton", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 14, 1, -10),
+		Size = UDim2.new(0.5, -20, 0, 34), Text = "기본값으로 초기화",
+	})
+	local mode = settingsButton(panel, {
+		Name = "ModeButton", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -14, 1, -10),
+		Size = UDim2.new(0.5, -20, 0, 34), Text = "",
+	})
+	refs.settingsReset, refs.settingsMode = reset, mode
+	reset.Activated:Connect(function()
+		if refs.inputApi then
+			refs.inputApi.cancelCapture()
+			refs.inputApi.resetDefaults()
+			Hud.say(refs, "기본값으로 되돌렸음", COLORS.green)
+		end
+	end)
+	mode.Activated:Connect(function()
+		Hud.setInputMode(refs, MODE_CYCLE[Hud.inputMode] or "auto")
+	end)
+	Hud.refreshKeys(refs)
+end
+
+function Hud.say(refs, text, color)
+	if refs and refs.settingsMsg then
+		refs.settingsMsg.Text = text
+		refs.settingsMsg.TextColor3 = color or COLORS.steel
+	end
+end
+
+-- 키 설정 행은 Input 모듈이 정해진 뒤에 만든다(HUD 는 Input 을 직접 require 하지 않는다)
+function Hud.bindSettings(refs, api)
+	refs.inputApi = api
+	refs.keyButtons = {}
+	for i, action in ipairs(api.ACTIONS) do
+		local row = frame(refs.settingsRows, {
+			Name = "Row_" .. action.id,
+			BackgroundColor3 = COLORS.ink,
+			BackgroundTransparency = 0.55,
+			Position = UDim2.fromOffset(0, (i - 1) * ROW_H),
+			Size = UDim2.new(1, -8, 0, ROW_H - 4),
+		})
+		corner(row, 8)
+		textLabel(row, {
+			Name = "Label", Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.3, -10, 1, 0),
+			TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Text = action.label,
+		})
+		local buttons = {}
+		for slot = 1, 2 do
+			local b = settingsButton(row, {
+				Name = "Key" .. slot, AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.new(slot == 1 and 0.32 or 0.66, 0, 0.5, 0),
+				Size = UDim2.new(0.32, -4, 0, 28),
+			})
+			b.Activated:Connect(function()
+				Hud.beginRebind(refs, action, slot)
+			end)
+			buttons[slot] = b
+		end
+		refs.keyButtons[action.id] = buttons
+	end
+	api.onChanged(function()
+		Hud.refreshKeys(refs)
+	end)
+	Hud.refreshKeys(refs)
+end
+
+function Hud.refreshKeys(refs)
+	local api = refs and refs.inputApi
+	if refs and refs.settingsMode then
+		local label = Hud.inputMode == "pc" and "입력 UI: PC 고정"
+			or (Hud.inputMode == "touch" and "입력 UI: 모바일 고정"
+			or ("입력 UI: 자동 (지금 " .. (Hud.isTouch() and "모바일" or "PC") .. ")"))
+		refs.settingsMode.Text = label
+	end
+	if not api or not refs.keyButtons then
+		return
+	end
+	for _, action in ipairs(api.ACTIONS) do
+		for slot, b in ipairs(refs.keyButtons[action.id]) do
+			local waiting = refs.capturing and refs.capturing.action == action.id and refs.capturing.slot == slot
+			b.Text = waiting and "키 입력…" or api.keyLabel(api.getKey(action.id, slot))
+			b.BackgroundColor3 = waiting and COLORS.turquoiseDark or COLORS.ink
+		end
+	end
+	Hud.setKeycaps(refs, api.keycapLabels())
+end
+
+local function actionLabel(api, id)
+	for _, action in ipairs(api.ACTIONS) do
+		if action.id == id then
+			return action.label
+		end
+	end
+	return id
+end
+
+function Hud.beginRebind(refs, action, slot)
+	local api = refs.inputApi
+	if not api then
+		return
+	end
+	api.cancelCapture() -- 이미 기다리던 칸이 있으면 취소 콜백이 먼저 돈다
+	refs.capturing = { action = action.id, slot = slot }
+	Hud.say(refs, string.format("'%s' 새 키를 누르세요", action.label), COLORS.cream)
+	Hud.refreshKeys(refs)
+	api.beginCapture(function(token)
+		refs.capturing = nil
+		if token == nil then
+			Hud.say(refs, "변경 취소", COLORS.steel)
+			Hud.refreshKeys(refs)
+			return
+		end
+		if token == "Backspace" then
+			token = ""
+		end
+		local ok, reason, other = api.setKey(action.id, slot, token)
+		if ok then
+			Hud.say(refs, string.format("%s: %s", action.label, api.keyLabel(token)), COLORS.green)
+		elseif reason == "conflict" then
+			Hud.say(refs, string.format("이미 '%s'에서 쓰는 키라서 바꾸지 못함", actionLabel(api, other)), COLORS.red)
+		elseif reason == "reserved" then
+			Hud.say(refs, "이동·채팅·메뉴 키는 사용할 수 없음", COLORS.red)
+		elseif reason == "empty" then
+			Hud.say(refs, "1번 칸은 비울 수 없음(2번 칸만 비우기 가능)", COLORS.red)
+		else
+			Hud.say(refs, "바꾸지 못했음", COLORS.red)
+		end
+		Hud.refreshKeys(refs)
+	end)
+end
+
+function Hud.toggleSettings(refs, open)
+	if not refs or not refs.settingsPanel then
+		return
+	end
+	if open == nil then
+		open = not refs.settingsOpen
+	end
+	refs.settingsOpen = open == true
+	refs.settingsPanel.Visible = refs.settingsOpen
+	local api = refs.inputApi
+	if api then
+		api.setPaused(refs.settingsOpen) -- 열려 있는 동안 게임 키가 공격/스킬로 새지 않게
+		if not refs.settingsOpen then
+			api.cancelCapture()
+		end
+	end
+	if refs.settingsOpen then
+		Hud.refreshKeys(refs)
 	end
 end
 

@@ -44,10 +44,14 @@ Config.Arena = {
 	TileCount = 16,
 	TileOpenPerRound = 2,
 
-	-- V2 FFA 광장(Zone A)
-	FfaRadius = 80,
-	SpawnRadius = 46,
-	SpawnPads = 8,
+	-- V2 FFA 광장(Zone A). 반지름 160 = 초기 80 의 2배(면적 4배). 아래 거리 값은 모두 이 반지름 기준이다.
+	FfaRadius = 160,
+	-- 스폰 좌표 24개(16~24인 서버). 안쪽 링 SpawnInnerCount 개 + 바깥 링 나머지.
+	-- 프롭 링(엄폐 66 · 단상 주변 48 · 벤치 114 · 나무 140+)과 겹치지 않는 반지름을 골랐다.
+	SpawnPads = 24,
+	SpawnInnerRadius = 76,
+	SpawnOuterRadius = 124,
+	SpawnInnerCount = 10,
 	PropRespawnTime = 12, -- Step 2 (파괴 프롭) 에서 사용
 	-- 외곽 담장이 열린 낙하 절벽 2곳(각도 deg, 폭 deg). 링아웃 재미용.
 	CliffGaps = { { center = 90, width = 34 }, { center = 270, width = 34 } },
@@ -211,7 +215,12 @@ Config.FFA = {
 	KoAssistWindow = 6.0,
 	KoHeal = 25,
 	KoUltCharge = 25,
+	-- MinActors: 사람이 적을 때 봇으로 채우는 총원. MaxActors: 사람+봇 총원 상한(서버 24인 기준).
 	MinActors = 6,
+	MaxActors = 24,
+	MaxPlayers = 24,
+	-- 리더보드: 상위 N명 + 내 순위 한 줄(24명이 와도 목록이 넘치지 않는다)
+	BoardRows = 5,
 	HudHz = 5,
 }
 
@@ -253,6 +262,13 @@ Config.Fx = {
 	SparkCap = 48,
 	SpectatorRange = 80,
 	FlashCap = 20,
+	-- 다수 동시 전투 과부하 방지(클라이언트): 내 타격이 아닌 먼 교전은 VFX/숫자를 생략하고 동시 표시 수를 제한
+	FarVfxCut = 0.12, -- relevance 가 이 값 미만이면 스파크/먼지/플레어 생략(소리만 약하게)
+	DamageNumberRange = 70, -- 이 거리 밖의 남의 타격 숫자는 띄우지 않는다
+	DamageNumberCap = 10, -- 동시 표시 상한
+	-- 피격 플레어(캐릭터에 겹치는 후광) 크기 배율과 수명. 0.15초 안팎으로 짧게 사라진다.
+	HitFlareScale = { light = 1.3, heavy = 1.9, ult = 3.0 },
+	HitFlareLife = 0.15,
 }
 
 -- V2: 효과음(SFX) ------------------------------------------------------------

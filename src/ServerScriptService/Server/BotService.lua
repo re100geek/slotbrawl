@@ -162,7 +162,8 @@ end
 
 -- 인간 수에 맞춰 봇을 채우거나 줄인다. 목표 총원 = Config.FFA.MinActors.
 function BotService.sync(humanCount)
-	local want = math.max(0, Config.FFA.MinActors - humanCount)
+	-- 총원(사람+봇)은 MaxActors 를 넘지 않는다: 사람이 늘면 봇이 먼저 자리를 비운다
+	local want = math.max(0, math.min(Config.FFA.MinActors, Config.FFA.MaxActors) - humanCount)
 	while botCount() < want do
 		BotService.addBot()
 	end

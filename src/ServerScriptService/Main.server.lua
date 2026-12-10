@@ -45,7 +45,9 @@ local function attachCharacter(player)
 end
 
 local function onPlayerAdded(player)
-	FfaService.onPlayerAdded(player)
+	if not FfaService.onPlayerAdded(player) then
+		return -- 정원 초과로 거부됨
+	end
 	attachCharacter(player)
 end
 

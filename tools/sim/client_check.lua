@@ -69,7 +69,24 @@ local function overlap(a, b)
 	return a.x < b.x + b.w - 0.5 and b.x < a.x + a.w - 0.5 and a.y < b.y + b.h - 0.5 and b.y < a.y + a.h - 0.5
 end
 
-local PANELS = { "statusPanel", "rollTimer", "koChip", "slotBar", "banner", "centerInfo", "comboBox" }
+local PANELS = { "statusPanel", "rollTimer", "koChip", "slotBar", "banner", "centerInfo", "comboBox", "gearButton" }
+
+-- 24인 서버 상태: 순위표(상위 5 + 내 순위 줄)가 보이는 상태에서 모든 해상도의 겹침을 검사한다
+local state24 = {
+	mode = "ffa", rollIn = 12, count = 24,
+	board = {
+		{ name = "Brawler_01", ko = 12, streak = 3, isBot = true, isMe = false },
+		{ name = "SomeVeryLongPlayerName", ko = 9, streak = 0, isBot = false, isMe = false },
+		{ name = "Brawler_02", ko = 7, streak = 1, isBot = true, isMe = false },
+		{ name = "Tester", ko = 6, streak = 0, isBot = false, isMe = false },
+		{ name = "Brawler_03", ko = 5, streak = 0, isBot = true, isMe = false },
+	},
+	me = {
+		alive = true, hp = 80, maxHp = 100, ultGauge = 10, ko = 1, streak = 0, rank = 17,
+		slots = { "elastic_brawler", "nitro_striker", "infinite_void" }, activeSlot = 1, skillCd = { 0, 0, 0 }, synergy = {},
+	},
+}
+Hud.update(gui, state24)
 local BUTTONS = { "attackButton", "skillButton", "ultButton", "guardButton", "dashButton" }
 -- 실제 실기기 회귀가 났던 조합: 모바일 세로/가로, 작은 폰, PC 720p/1080p
 local viewports = {
@@ -94,6 +111,9 @@ local function collect(vp)
 	for _, key in ipairs(PANELS) do
 		items[#items + 1] = { name = key, rect = rectOf(gui[key]), panel = true }
 	end
+	if gui.boardPanel.Visible then
+		items[#items + 1] = { name = "boardPanel", rect = rectOf(gui.boardPanel), panel = true }
+	end
 	for _, key in ipairs(BUTTONS) do
 		items[#items + 1] = { name = key, rect = rectOf(gui[key].button), button = gui[key] }
 	end
@@ -111,7 +131,7 @@ for _, vp in ipairs(viewports) do
 	local items = collect(vp)
 	local viewRect = { x = 0, y = vp.inset, w = vp.w, h = vp.h - vp.inset }
 
-	check(string.format("U2 [%s] 패널 7·슬롯 3·버튼 5(15개) 모두 생성", label), #items == 15,
+	check(string.format("U2 [%s] 패널 8(⚙ 포함)·슬롯 3·버튼 5(16개+순위표) 모두 생성", label), #items >= 16,
 		string.format("%d개", #items))
 
 	local allInside, insideDetail = true, ""
@@ -218,6 +238,9 @@ local function allItems()
 	local items = {}
 	for _, key in ipairs(PANELS) do
 		items[#items + 1] = { name = key, rect = rectOf(gui[key]), panel = true }
+	end
+	if gui.boardPanel.Visible then
+		items[#items + 1] = { name = "boardPanel", rect = rectOf(gui.boardPanel), panel = true }
 	end
 	for _, key in ipairs(BUTTONS) do
 		items[#items + 1] = { name = key, rect = rectOf(gui[key].button) }
@@ -624,6 +647,299 @@ if reached then
 			and sent[5] == "guard" and sent[6] == "guard_off" and sent[7] == "slot" and payloads[7] == 2,
 		table.concat(sent, ","))
 	check("U35c 가드 홀드 상태 추적", inputState.guarding() == false)
+end
+
+-- ======================================================================
+-- V4: 순위표 · ⚙ 키 설정 · 입력 자동 감지 · 상단 안전 영역 · 피격 VFX · 다수 전투 과부하 방지
+-- ======================================================================
+local UIS = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
+G.GUI_INSET = 36
+
+-- U50: 순위표 — 상위 5 + 내 순위 줄, 24명이어도 행 수 고정. 넓은 화면은 펼치고 좁은 화면은 접는다
+do
+	G.SET_VIEWPORT(1280, 720)
+	Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+	Hud.update(gui, state24)
+	local pcShown = gui.boardPanel.Visible
+	local extra = gui.boardRows[6]
+	local boardRect = rectOf(gui.boardPanel)
+	local m = gui.metrics
+	check("U50 PC 1280x720: 순위표 펼침 · 5행 + 내 순위 줄(#17) · 높이 상한 이내",
+		pcShown and extra.row.Visible and extra.rank.Text == "#17" and extra.name.Text == "YOU"
+			and gui.boardRows[5].row.Visible and boardRect.h <= m.boardMaxH + 0.5,
+		string.format("shown=%s h=%.0f max=%.0f", tostring(pcShown), boardRect and boardRect.h or -1, m.boardMaxH))
+	check("U50b KO 칩 순위 요약 '#17 / 24'", gui.rankLabel.Text == "#17 / 24", gui.rankLabel.Text)
+	local clipsName = gui.boardRows[2].name.TextTruncate == Enum.TextTruncate.AtEnd
+	check("U50c 긴 닉네임은 말줄임(TextTruncate) 처리 → 행이 넘치지 않음", clipsName)
+
+	G.SET_VIEWPORT(360, 640)
+	Hud.applyLayout(gui, Vector2.new(360, 640), true)
+	Hud.update(gui, state24)
+	check("U50d 360x640 폰: 순위표는 접고 KO 칩 요약만 남김(가림 방지)",
+		gui.boardPanel.Visible == false and gui.rankLabel.Text == "#17 / 24", tostring(gui.boardPanel.Visible))
+
+	-- 내가 상위 5위 안: 별도 내 순위 줄 없음
+	local inTop = {
+		mode = "ffa", count = 24, board = { { name = "Tester", ko = 9, streak = 0, isBot = false, isMe = true } },
+		me = { alive = true, hp = 100, maxHp = 100, ultGauge = 0, ko = 9, streak = 0, rank = 1, slots = state24.me.slots, activeSlot = 1, skillCd = { 0, 0, 0 }, synergy = {} },
+	}
+	Hud.update(gui, inTop)
+	check("U50e 내가 상위권이면 내 순위 줄 생략 · 행 1개", gui.boardRows[6].row.Visible == false and gui.boardRowsShown == 1,
+		tostring(gui.boardRowsShown))
+	Hud.update(gui, state24)
+end
+
+-- U51: 키 설정 로직(토큰) — 기본값 · 충돌 방지 · 예약 키 · 초기화
+InputModule.resetDefaults()
+local function key(id, slot)
+	return InputModule.getKey(id, slot)
+end
+check("U51 기본 키맵: 공격 LMB/Z · 스킬 E · 궁 R · 가드 F/X · 대시 Q/C · 슬롯 1/2/3",
+	key("attack", 1) == "MouseButton1" and key("attack", 2) == "Z" and key("skill", 1) == "E" and key("ult", 1) == "R"
+		and key("guard", 1) == "F" and key("guard", 2) == "X" and key("dash", 1) == "Q" and key("dash", 2) == "C"
+		and key("slot1", 1) == "One" and key("slot2", 1) == "Two" and key("slot3", 1) == "Three")
+local caps = InputModule.keycapLabels()
+check("U51b 키캡 라벨 기본값 LMB/E/R/F/Q/1/2/3",
+	caps.attackButton == "LMB" and caps.skillButton == "E" and caps.ultButton == "R" and caps.guardButton == "F"
+		and caps.dashButton == "Q" and caps.slot1 == "1" and caps.slot2 == "2" and caps.slot3 == "3")
+local okC, reasonC, otherC = InputModule.setKey("skill", 1, "R")
+local okR, reasonR = InputModule.setKey("skill", 1, "W")
+local okE, reasonE = InputModule.setKey("attack", 1, "")
+check("U51c 중복 키는 거부(어느 액션과 충돌인지 반환) · 이동키(W) 예약 · 1번 칸 비우기 불가",
+	okC == false and reasonC == "conflict" and otherC == "ult" and key("skill", 1) == "E"
+		and okR == false and reasonR == "reserved" and okE == false and reasonE == "empty")
+local okG = InputModule.setKey("dash", 1, "G")
+local okSame = InputModule.setKey("dash", 1, "G")
+check("U51d 변경 성공 · 같은 칸에 같은 키 재지정 허용 · 이전 키(Q)는 다시 사용 가능",
+	okG and okSame and key("dash", 1) == "G" and InputModule.findConflict("Q", "skill", 1) == nil
+		and InputModule.keycapLabels().dashButton == "G")
+InputModule.resetDefaults()
+check("U51e 기본값 초기화", key("dash", 1) == "Q" and InputModule.keycapLabels().dashButton == "Q")
+
+-- U52: 입력 디스패치 — 리바인드가 실제 키 입력에 즉시 반영된다
+do
+	local function clear()
+		for i = #sent, 1, -1 do
+			sent[i] = nil
+			payloads[i] = nil
+		end
+	end
+	local function keyEvent(name, processed)
+		UIS.InputBegan:Fire({ UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode[name] }, processed or false)
+	end
+	local function keyUp(name)
+		UIS.InputEnded:Fire({ UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode[name] })
+	end
+	GAME.step(0.3)
+	clear()
+	keyEvent("E")
+	keyEvent("R")
+	keyEvent("Q")
+	keyEvent("Two")
+	check("U52 기본키: E→skill · R→ult · Q→dash(이동 방향 전달) · 2→slot 2",
+		sent[1] == "skill" and sent[2] == "ult" and sent[3] == "dash" and sent[4] == "slot" and payloads[4] == 2,
+		table.concat(sent, ","))
+	InputModule.setKey("skill", 1, "G")
+	clear()
+	keyEvent("E")
+	keyEvent("G")
+	check("U52b 스킬을 G 로 바꾸면 E 는 무시되고 G 가 skill 을 보냄", #sent == 1 and sent[1] == "skill", table.concat(sent, ","))
+	clear()
+	keyEvent("G", true)
+	InputModule.setPaused(true)
+	keyEvent("G")
+	InputModule.setPaused(false)
+	check("U52c GUI 가 먹은 입력(processed) · 설정 패널이 열린 동안(paused)에는 게임 키 무시", #sent == 0, table.concat(sent, ","))
+	GAME.step(0.3)
+	clear()
+	UIS.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1 }, false)
+	keyEvent("F")
+	keyUp("F")
+	keyEvent("X")
+	keyUp("X")
+	check("U52d LMB→attack · F/X 가드 홀드(누르면 guard, 떼면 guard_off)",
+		sent[1] == "attack" and sent[2] == "guard" and sent[3] == "guard_off" and sent[4] == "guard" and sent[5] == "guard_off",
+		table.concat(sent, ","))
+	InputModule.resetDefaults()
+end
+
+-- U53: ⚙ 패널 — 버튼으로 열기/닫기 · 칸 눌러 리바인드 · 충돌 거부 메시지 · 키캡 즉시 반영 · 초기화
+do
+	Hud.bindSettings(gui, InputModule)
+	G.SET_VIEWPORT(1280, 720)
+	Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+	gui.gearButton.Activated:Fire()
+	local opened = gui.settingsPanel.Visible and InputModule.isPaused()
+	local panelRect = rectOf(gui.settingsPanel)
+	local viewRect = { x = 0, y = 36, w = 1280, h = 720 - 36 }
+	gui.gearButton.Activated:Fire()
+	check("U53 ⚙ 버튼으로 패널 열기(게임 키 일시정지)/닫기 · 패널이 화면 안", opened and inside(panelRect, viewRect)
+		and gui.settingsPanel.Visible == false and not InputModule.isPaused())
+
+	gui.gearButton.Activated:Fire()
+	gui.keyButtons.dash[1].Activated:Fire()
+	local waiting = InputModule.isCapturing() and gui.keyButtons.dash[1].Text == "키 입력…"
+	UIS.InputBegan:Fire({ UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode.H }, false)
+	check("U53b 대시 1번 칸 → H: 입력 대기 후 변경 · 버튼/PC 핫바 키캡 즉시 H",
+		waiting and not InputModule.isCapturing() and gui.keyButtons.dash[1].Text == "H"
+			and gui.dashButton.keycap:FindFirstChild("KeyText").Text == "H",
+		gui.keyButtons.dash[1].Text)
+
+	gui.keyButtons.skill[1].Activated:Fire()
+	UIS.InputBegan:Fire({ UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode.R }, false)
+	check("U53c 이미 궁극기가 쓰는 R 은 거부 · 스킬 키 E 유지 · 사유 메시지(궁극기)",
+		key("skill", 1) == "E" and string.find(gui.settingsMsg.Text, "궁극기", 1, true) ~= nil, gui.settingsMsg.Text)
+
+	gui.keyButtons.skill[2].Activated:Fire()
+	UIS.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton3 }, true)
+	local stillWaiting = InputModule.isCapturing()
+	UIS.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton3 }, false)
+	check("U53d 패널 위 마우스 클릭(processed)은 캡처 안 함 · 패널 밖 클릭은 MMB 로 지정",
+		stillWaiting and key("skill", 2) == "MouseButton3" and gui.keyButtons.skill[2].Text == "MMB", gui.keyButtons.skill[2].Text)
+
+	gui.keyButtons.ult[1].Activated:Fire()
+	UIS.InputBegan:Fire({ UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode.Escape }, false)
+	check("U53e Esc 는 변경 취소(기존 키 유지)", not InputModule.isCapturing() and key("ult", 1) == "R")
+
+	gui.settingsReset.Activated:Fire()
+	check("U53f 기본값 초기화 버튼: 키 · 키캡 · 버튼 문구 전부 복원",
+		key("dash", 1) == "Q" and key("skill", 2) == "" and gui.dashButton.keycap:FindFirstChild("KeyText").Text == "Q"
+			and gui.keyButtons.dash[1].Text == "Q" and gui.keyButtons.skill[2].Text == "—")
+	gui.settingsClose.Activated:Fire()
+	check("U53g 닫기 버튼 · 닫으면 일시정지 해제", gui.settingsPanel.Visible == false and not InputModule.isPaused())
+
+	-- 작은 창/폰에서도 패널이 화면 안에 들어온다
+	local okPanel = true
+	for _, vp in ipairs({ { 360, 640, true }, { 844, 390, true }, { 800, 600, false }, { 480, 720, false } }) do
+		G.SET_VIEWPORT(vp[1], vp[2])
+		Hud.applyLayout(gui, Vector2.new(vp[1], vp[2]), vp[3])
+		local r = rectOf(gui.settingsPanel)
+		if not inside(r, { x = 0, y = 36, w = vp[1], h = vp[2] - 36 }) then
+			okPanel = false
+		end
+	end
+	check("U53h 설정 패널: 360x640 · 844x390 · 800x600 · 480x720 에서 화면 밖으로 안 나감", okPanel)
+end
+
+-- U54: PC/모바일 HUD 자동 감지(GetLastInputType) + 수동 전환
+do
+	local last = Enum.UserInputType.Keyboard
+	UIS.GetLastInputType = function()
+		return last
+	end
+	Hud.inputMode = "auto"
+	G.SET_VIEWPORT(1280, 720)
+	Hud.applyLayout(gui, Vector2.new(1280, 720))
+	local keyboardState = gui.layoutName == "desktop" and gui.keycapsOn == true and gui.attackButton.keycap.Visible == true
+	last = Enum.UserInputType.Touch
+	local changedToTouch = Hud.refreshInputMode(gui)
+	local touchState = gui.layoutName ~= "desktop" and gui.keycapsOn == false and gui.attackButton.keycap.Visible == false
+	last = Enum.UserInputType.Gamepad1
+	local keptOnGamepad = Hud.refreshInputMode(gui) == false and gui.layoutName ~= "desktop"
+	last = Enum.UserInputType.MouseMovement
+	local changedToPc = Hud.refreshInputMode(gui)
+	local pcState = gui.layoutName == "desktop" and gui.keycapsOn == true and gui.attackButton.keycap.Visible == true
+	check("U54 터치 노트북/작은 창: 키보드·마우스 → PC 핫바+키캡, 터치 → 모바일 버튼, 게임패드는 직전 유지, 마우스 → 즉시 복귀",
+		keyboardState and changedToTouch and touchState and keptOnGamepad and changedToPc and pcState,
+		string.format("kb=%s toTouch=%s touch=%s pad=%s toPc=%s pc=%s", tostring(keyboardState), tostring(changedToTouch),
+			tostring(touchState), tostring(keptOnGamepad), tostring(changedToPc), tostring(pcState)))
+	check("U54b 같은 입력이 이어지면 불필요한 재계산 없음", Hud.refreshInputMode(gui) == false)
+
+	-- 수동 전환(⚙ 패널): 자동 → PC 고정 → 모바일 고정 → 자동
+	last = Enum.UserInputType.Keyboard
+	gui.settingsMode.Activated:Fire() -- auto → pc
+	local pcMode = Hud.inputMode == "pc" and gui.layoutName == "desktop"
+	last = Enum.UserInputType.Touch
+	Hud.refreshInputMode(gui)
+	local pcLocked = gui.layoutName == "desktop"
+	gui.settingsMode.Activated:Fire() -- pc → touch
+	local touchMode = Hud.inputMode == "touch" and gui.layoutName ~= "desktop" and gui.keycapsOn == false
+	gui.settingsMode.Activated:Fire() -- touch → auto (마지막 입력이 터치라 모바일)
+	local autoAgain = Hud.inputMode == "auto" and gui.layoutName ~= "desktop"
+	check("U54c 수동 토글: 자동→PC 고정(터치 입력에도 유지)→모바일 고정→자동", pcMode and pcLocked and touchMode and autoAgain,
+		string.format("%s %s %s %s", tostring(pcMode), tostring(pcLocked), tostring(touchMode), tostring(autoAgain)))
+	check("U54d 모드 버튼 문구가 현재 상태를 보여 줌", string.find(gui.settingsMode.Text, "자동", 1, true) ~= nil, gui.settingsMode.Text)
+
+	-- 터치스크린 노트북: TouchEnabled=true 여도 키보드가 있고 마지막 입력이 마우스면 PC
+	UIS.GetLastInputType = nil
+	Hud.inputMode = "auto"
+	last = Enum.UserInputType.MouseMovement
+	UIS.GetLastInputType = function()
+		return last
+	end
+	UIS.TouchEnabled, UIS.KeyboardEnabled = true, true
+	Hud.applyLayout(gui, Vector2.new(1280, 720))
+	check("U54e 터치스크린 노트북(TouchEnabled+키보드)에서 마우스를 쓰면 PC 핫바", gui.layoutName == "desktop" and gui.keycapsOn == true,
+		gui.layoutName)
+	UIS.GetLastInputType = nil
+	UIS.TouchEnabled, UIS.KeyboardEnabled = nil, nil
+	Hud.inputMode = "auto"
+	Hud.refreshKeys(gui)
+end
+
+-- U55: ROLL 타이머 상단 안전 영역 — GetGuiInset 보다 상단바가 크면 그만큼 더 내린다
+do
+	G.GUI_INSET = 36
+	G.SET_VIEWPORT(1280, 720)
+	GuiService.TopbarInset = { Max = Vector2.new(0, 58) }
+	Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+	local roll = rectOf(gui.rollTimer)
+	local slot = rectOf(gui.slotBar)
+	check("U55 ROLL 타이머가 상단바(58px) 아래에서 시작 · 슬롯 바와 안 겹침", roll.y >= 58 and roll.y + roll.h <= slot.y,
+		string.format("roll.y=%.0f bottom=%.0f slot.y=%.0f", roll.y, roll.y + roll.h, slot.y))
+	GuiService.TopbarInset = nil
+	Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+	local rollNormal = rectOf(gui.rollTimer)
+	check("U55b 상단바 정보가 없으면 기본 여백(최소 10px) 아래에서 시작", rollNormal.y - 36 >= 10, string.format("%.0f", rollNormal.y - 36))
+end
+
+-- U56: 피격 VFX 다듬기(작게·0.15초) + 다수 동시 전투 과부하 방지
+if fxInst then
+	local origin = Vector3.new(0, 3, 0)
+	-- 앞선 테스트(U34d)의 잔여 파편(수명 3.5초)을 먼저 비운다
+	local function flush()
+		for _ = 1, 100 do
+			fxInst.step(0.05)
+		end
+	end
+	flush()
+	fxInst.flare(origin, Color3.fromRGB(255, 220, 90), Config.Fx.HitFlareScale.light, Config.Fx.HitFlareLife)
+	fxInst.step(0.16)
+	check("U56 피격 플레어는 0.16초 안에 전부 소멸(수명 0.15초)", fxInst.liveParts() == 0, tostring(fxInst.liveParts()))
+	local maxHalo = Config.Fx.HitFlareScale.ult
+	check("U56b 피격 플레어 크기: light 1.3 / heavy 1.9 / ult 3.0 스터드 이하(이전 3.5/5.1/7.2)",
+		Config.Fx.HitFlareScale.light <= 1.3 and Config.Fx.HitFlareScale.heavy <= 1.9 and maxHalo <= 3.0
+			and Config.Fx.HitFlareLife <= 0.15)
+
+	-- 가까운(내가 관여 안 한) 교전은 연출, 먼 교전(>80 스터드)은 파트·숫자 생략
+	GAME.step(1.0)
+	flush()
+	local dmgFolder = workspace:FindFirstChild("SB_Damage")
+	local function dmgCount()
+		return dmgFolder and #dmgFolder:GetChildren() or 0
+	end
+	local d0 = dmgCount()
+	fxInst.handle({ kind = "hit", tier = "light", attacker = "P:900", victim = "P:901", position = { 0, 3, 0 }, amount = 12 })
+	local nearParts, nearDmg = fxInst.liveParts(), dmgCount() - d0
+	GAME.step(1.0)
+	flush()
+	local d1 = dmgCount()
+	fxInst.handle({ kind = "hit", tier = "ult", attacker = "P:900", victim = "P:901", position = { 400, 3, 0 }, amount = 40 })
+	local farParts, farDmg = fxInst.liveParts(), dmgCount() - d1
+	check("U56c 가까운 타인의 교전은 VFX·숫자 표시, 먼 교전(400 스터드)은 파트 0 · 숫자 0",
+		nearParts > 0 and nearDmg == 1 and farParts == 0 and farDmg == 0,
+		string.format("near=%d/%d far=%d/%d", nearParts, nearDmg, farParts, farDmg))
+
+	-- 동시 표시 상한
+	GAME.step(1.0)
+	local d2 = dmgCount()
+	for _ = 1, Config.Fx.DamageNumberCap + 12 do
+		fxInst.damageNumber(origin, 10, false, "light")
+	end
+	local burst = dmgCount() - d2
+	check("U56d 데미지 숫자 동시 표시 상한 " .. Config.Fx.DamageNumberCap, burst == Config.Fx.DamageNumberCap, tostring(burst))
+	GAME.step(1.0)
 end
 
 print("------------------------------------------------------------")

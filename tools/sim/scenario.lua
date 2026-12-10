@@ -150,7 +150,7 @@ GAME.step(0.2)
 ------------------------------------------------------------------ A. 부트 · 아바타 · 봇
 local arena = workspace:FindFirstChild("SLOTBRAWL_Arena")
 check("A1 FFA 즉시 부트(모드·버전·아레나)", Config.DefaultMode == "ffa" and Config.Version == "v2.0.0-step1"
-	and arena ~= nil and arena:FindFirstChild("Floor") ~= nil and ArenaBuilder.radius == 80,
+	and arena ~= nil and arena:FindFirstChild("Floor") ~= nil and ArenaBuilder.radius == 160 and Config.Arena.FfaRadius == 160,
 	tostring(ArenaBuilder.radius))
 
 local botNames, partsOk = {}, true
@@ -203,8 +203,11 @@ advance(0.4)
 local actor1 = Roster.actorForPlayer(P1)
 local hrp1 = hrpOf(P1)
 local planar1 = Vector3.new(hrp1.Position.X, 0, hrp1.Position.Z).Magnitude
+local function onPadRing(radius)
+	return near(radius, Config.Arena.SpawnInnerRadius, 0.5) or near(radius, Config.Arena.SpawnOuterRadius, 0.5)
+end
 check("A4 접속 즉시 스폰: 안전 패드 + 초기 3슬롯 + 스폰 무적 + 본인 아바타 유지",
-	near(planar1, Config.Arena.SpawnRadius, 0.5)
+	onPadRing(planar1)
 		and #actor1.slots == 3 and actor1.invulnUntil > Roster.now()
 		and P1.Character ~= nil and P1.Character:FindFirstChild("Humanoid") ~= nil and hrp1 ~= nil,
 	string.format("r=%.2f slots=%d", planar1, #actor1.slots))
@@ -236,10 +239,10 @@ if props then
 		end
 	end
 end
-check("A7 전장: 스폰 패드 8 · 나무8/벤치6/기둥4/바위6 · 담장 개방 구간",
-	padCount == 8 and trees == 8 and benches == 6 and pillars == 4 and rocks == 6
-		and walls < 28 and walls > 18
-		and ArenaBuilder.inCliffGap(0, 80) and not ArenaBuilder.inCliffGap(80, 0),
+check("A7 전장(반지름 160): 스폰 패드 24 · 나무 12~16/벤치12/기둥4/바위 8~12 · 담장 개방 구간",
+	padCount == 24 and trees >= 12 and trees <= 16 and benches == 12 and pillars == 4 and rocks >= 8 and rocks <= 12
+		and walls < 56 and walls > 36
+		and ArenaBuilder.inCliffGap(0, 160) and not ArenaBuilder.inCliffGap(160, 0),
 	string.format("pads=%d trees=%d benches=%d pillars=%d rocks=%d walls=%d", padCount, trees, benches, pillars, rocks, walls))
 
 -- A7c~A7e: V3 전장(도시형 아레나) 구조 · 스폰 여유 · 라이팅
@@ -277,9 +280,9 @@ for _, inst in ipairs(arena:GetDescendants()) do
 		end
 	end
 end
-check("A7c 전장 구조물: 중앙 단상+계단8 · 배리어12 · 크레이트8 · 레인8 · 링마킹84 · 패드테두리8",
+check("A7c 전장 구조물: 중앙 단상+계단8 · 배리어12 · 크레이트8 · 레인8 · 링마킹168 · 패드 테두리 없음",
 	c.stage == 1 and c.stageStep == 8 and c.barrier == 12 and c.crate == 8 and c.lane == 8
-		and c.ring == 84 and c.rimPad == 8 and c.topWall == walls and c.flood == 4,
+		and c.ring == 168 and c.rimPad == 0 and c.topWall == walls and c.flood == 4,
 	string.format("stage=%d step=%d barrier=%d crate=%d lane=%d ring=%d rim=%d top=%d flood=%d",
 		c.stage, c.stageStep, c.barrier, c.crate, c.lane, c.ring, c.rimPad, c.topWall, c.flood))
 
@@ -294,7 +297,41 @@ for i = 1, Config.Arena.SpawnPads do
 		end
 	end
 end
-check("A7d 스폰 패드 8곳 반경 8스터드 안에 충돌 프롭 없음(스폰 갇힘 방지)", blocked == nil, blocked)
+check("A7d 스폰 패드 24곳 반경 8스터드 안에 충돌 프롭 없음(스폰 갇힘 방지)", blocked == nil, blocked)
+
+-- A7f: 외곽 랜드마크(기둥·벤치·엄폐)가 실제로 있고 광장 안쪽(담장 안)에 놓인다
+do
+	local landmarks, outside = 0, nil
+	for _, inst in ipairs(props:GetDescendants()) do
+		if inst:IsA("BasePart") and string.sub(inst.Name, 1, 8) == "Landmark" then
+			landmarks = landmarks + 1
+			local p3 = inst.CFrame.Position
+			if Vector3.new(p3.X, 0, p3.Z).Magnitude > Config.Arena.FfaRadius - 4 then
+				outside = inst.Name
+			end
+		end
+	end
+	check("A7f 외곽 랜드마크 6군락(기둥·캡·배리어2·크레이트2 = 6파트 + 벤치) 담장 안쪽", landmarks == 36 and outside == nil,
+		string.format("landmarks=%d outside=%s", landmarks, tostring(outside)))
+end
+
+-- A7g: 스폰 패드는 좌표 데이터만 남기고 눈에 보이지 않는다
+do
+	local visible, collide, n = 0, 0, 0
+	for _, pad in ipairs(arena:GetChildren()) do
+		if string.match(pad.Name, "^Pad%d+$") then
+			n = n + 1
+			if pad.Transparency ~= 1 then
+				visible = visible + 1
+			end
+			if pad.CanCollide ~= false then
+				collide = collide + 1
+			end
+		end
+	end
+	check("A7g 스폰 패드 24개 전부 Transparency=1 · CanCollide=false(좌표만 유지)", n == 24 and visible == 0 and collide == 0,
+		string.format("n=%d visible=%d collide=%d", n, visible, collide))
+end
 
 local lighting = game:GetService("Lighting")
 local atmosphere = lighting:FindFirstChild("SB_Atmosphere")
@@ -769,7 +806,7 @@ end
 local respawnDist = Vector3.new(respawnPos.X - aPos.X, 0, respawnPos.Z - aPos.Z).Magnitude
 check("E2 KO 2.5초 후 가장 먼 안전 패드 리스폰: HP 100 · 1.5초 무적",
 	stillDead and actor2.alive and actor2.hp == 100 and actor2.invulnUntil > Roster.now()
-		and respawnDist >= bestPadDist - 0.5 and near(Vector3.new(respawnPos.X, 0, respawnPos.Z).Magnitude, 46, 0.5),
+		and respawnDist >= bestPadDist - 0.5 and onPadRing(Vector3.new(respawnPos.X, 0, respawnPos.Z).Magnitude),
 	string.format("dist=%.1f best=%.1f", respawnDist, bestPadDist))
 check("E3 리스폰 후 3슬롯과 궁극기 게이지 유지(30초 롤 주기에만 슬롯 교체)",
 	table.concat(actor2.slots, ",") == slotsAtKo and actor2.ultGauge >= gaugeAtKo - 0.01)
@@ -1118,6 +1155,132 @@ check("G2 컷씬 중 봇 제거: 상대 cutsceneUntil 즉시 해제 + abort 발�
 	actor2.cutsceneUntil == 0 and actor2.cutscenePartner == nil
 		and fireCount("Cutscene", function(p) return p.abort == true end) == abortsBeforeBot + 1)
 Config.FFA.MinActors = oldMin
+end)()
+
+-- H: 16~24인 서버 대응 ---------------------------------------------------------
+;(function()
+-- H1: 스폰 좌표 24개: 서로 충분히 떨어져 있고 담장·절벽에서 멀다
+local minPair, farthestFromCenter = math.huge, 0
+for i = 1, Config.Arena.SpawnPads do
+	local a = ArenaBuilder.ffaPadPosition(i)
+	farthestFromCenter = math.max(farthestFromCenter, Vector3.new(a.X, 0, a.Z).Magnitude)
+	for j = i + 1, Config.Arena.SpawnPads do
+		local b = ArenaBuilder.ffaPadPosition(j)
+		minPair = math.min(minPair, Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude)
+	end
+end
+check("H1 스폰 좌표 24개: 서로 20스터드 이상 · 담장에서 30 이상 안쪽(안쪽/바깥 링 분산)",
+	Config.Arena.SpawnPads == 24 and minPair >= 20 and farthestFromCenter <= Config.Arena.FfaRadius - 30,
+	string.format("minPair=%.1f far=%.1f", minPair, farthestFromCenter))
+
+-- H2: farthestPad 는 다른 전투원과의 최소 거리를 최대화한다(20곳이 차 있으면 남은 4곳 중에서)
+local taken = {}
+for i = 1, 20 do
+	taken[i] = ArenaBuilder.ffaPadPosition(i)
+end
+local pickIndex, _, pickScore = ArenaBuilder.farthestPad(taken)
+local bestScore = -1
+for i = 1, Config.Arena.SpawnPads do
+	local pad = ArenaBuilder.ffaPadPosition(i)
+	local nearest = math.huge
+	for _, other in ipairs(taken) do
+		nearest = math.min(nearest, Vector3.new(pad.X - other.X, 0, pad.Z - other.Z).Magnitude)
+	end
+	bestScore = math.max(bestScore, nearest)
+end
+check("H2 farthestPad: 점유된 20곳을 피해 최대 안전 거리 지점 선택(스폰킬 방지)",
+	pickIndex >= 21 and near(pickScore, bestScore, 0.001) and pickScore > 20,
+	string.format("pick=%d score=%.1f best=%.1f", pickIndex, pickScore, bestScore))
+
+-- H3: 정원 24: 사람이 24명까지 차면 봇은 0, 25번째 사람은 거부된다
+local humans = {}
+for _, a in ipairs(Roster.all()) do
+	if not a.isBot then
+		table.insert(humans, a)
+	end
+end
+local startHumans = #humans
+local joined = {}
+for i = 1, Config.FFA.MaxPlayers - startHumans do
+	local p = G.ADD_PLAYER("Cap" .. i, 5000 + i)
+	table.insert(joined, p)
+	advance(0.2)
+end
+local function humanTotal()
+	local n = 0
+	for _, a in ipairs(Roster.all()) do
+		if not a.isBot then
+			n = n + 1
+		end
+	end
+	return n
+end
+local fullHumans, fullBots, fullTotal = humanTotal(), countBots(), #Roster.all()
+local overflow = G.ADD_PLAYER("Overflow", 5999)
+advance(0.3)
+check("H3 정원 24: 사람 24 · 봇 0 · 총원 24, 25번째 입장은 거부(Kick)·로스터 제외",
+	fullHumans == 24 and fullBots == 0 and fullTotal == 24
+		and Roster.actorForPlayer(overflow) == nil and overflow.KickMessage ~= nil and #Roster.all() == 24,
+	string.format("humans=%d bots=%d total=%d kick=%s", fullHumans, fullBots, fullTotal, tostring(overflow.KickMessage)))
+G.REMOVE_PLAYER(overflow)
+
+-- H4: 24명이 전부 살아 있을 때 KO 된 한 명은 가장 먼 안전 지점에 리스폰한다
+local victim = Roster.actorForPlayer(joined[#joined])
+local others = {}
+for _, a in ipairs(Roster.aliveActors()) do
+	if a ~= victim then
+		table.insert(others, Roster.position(a))
+	end
+end
+CombatService.ko(victim, nil, "test")
+advance(Config.FFA.RespawnTime + 0.4)
+local vpos = Roster.position(victim)
+local nearestOther, bestPad = math.huge, -1
+for _, o in ipairs(others) do
+	nearestOther = math.min(nearestOther, Vector3.new(vpos.X - o.X, 0, vpos.Z - o.Z).Magnitude)
+end
+for i = 1, Config.Arena.SpawnPads do
+	local pad = ArenaBuilder.ffaPadPosition(i)
+	local nearest = math.huge
+	for _, o in ipairs(others) do
+		nearest = math.min(nearest, Vector3.new(pad.X - o.X, 0, pad.Z - o.Z).Magnitude)
+	end
+	bestPad = math.max(bestPad, nearest)
+end
+check("H4 24인 리스폰: 살아 있는 나머지 23명과 가장 먼 지점(스폰킬 방지) · 패드 링 위",
+	victim.alive and onPadRing(Vector3.new(vpos.X, 0, vpos.Z).Magnitude) and nearestOther >= bestPad - 0.6,
+	string.format("alive=%s near=%.1f best=%.1f", tostring(victim.alive), nearestOther, bestPad))
+
+-- H5: 순위표는 상위 5명 + 내 순위 요약(24명이어도 행 수 고정)
+for i, a in ipairs(Roster.all()) do
+	a.ko = i
+	a.streak = 0
+end
+local lowest = Roster.all()[1]
+local snap = Roster.ffaSnapshot(lowest.player)
+local meInBoard = false
+for _, row in ipairs(snap.board) do
+	meInBoard = meInBoard or row.isMe
+end
+local top = snap.board[1]
+check("H5 순위표 스냅샷: 상위 5행 · count 24 · 내 순위 24(밖) · 1위 KO 24",
+	#snap.board == Config.FFA.BoardRows and snap.count == 24 and snap.me.rank == 24 and not meInBoard and top.ko == 24,
+	string.format("rows=%d count=%d rank=%s", #snap.board, snap.count, tostring(snap.me and snap.me.rank)))
+local ranking = Roster.ffaRanking()
+local snapShared = Roster.ffaSnapshot(lowest.player, ranking)
+check("H5b 미리 정렬한 순위를 넘기면 같은 스냅샷(정렬 1회 공유)", snapShared.me.rank == 24 and #snapShared.board == 5)
+
+-- H6: 본인 머리 위 이름표/HP바는 본인에게만 숨긴다(봇·타인에게는 보임)
+local humanTag = joined[1].Character and joined[1].Character:FindFirstChild("HumanoidRootPart")
+local ownTag = humanTag and humanTag:FindFirstChild("SB_Tag")
+check("H6 SB_Tag: 사람 이름표는 PlayerToHideFrom=본인", ownTag ~= nil and ownTag.PlayerToHideFrom == joined[1],
+	tostring(ownTag and ownTag.PlayerToHideFrom))
+
+-- 정리: 임시 입장자 제거
+for _, p in ipairs(joined) do
+	G.REMOVE_PLAYER(p)
+end
+advance(0.3)
 end)()
 
 print("------------------------------------------------------------")

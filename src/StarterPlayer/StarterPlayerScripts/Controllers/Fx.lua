@@ -210,7 +210,7 @@ function Fx.new(refs)
 	local damageLive = 0
 
 	function self.damageNumber(pos, amount, mine, tier)
-		if not amount or amount <= 0 or damageLive >= 14 then
+		if not amount or amount <= 0 or damageLive >= Config.Fx.DamageNumberCap then
 			return
 		end
 		damageLive = damageLive + 1
@@ -482,9 +482,11 @@ function Fx.new(refs)
 		return sound
 	end
 
-	-- 히트 스파크 코어: 흰 핵 + 색 후광이 확 커졌다 사라지고, 가는 네온 줄 3개가 사방으로 번쩍인다
-	function self.flare(pos, color, size)
+	-- 히트 스파크 코어: 흰 핵 + 색 후광이 잠깐 번쩍이고, 가는 네온 줄 3개가 사방으로 번쩍인다.
+	-- 후광은 캐릭터를 덮는 "노란 원판"처럼 보이지 않게 작게 시작해 크게 퍼지지 않고, life(기본 0.2초) 안에 사라진다.
+	function self.flare(pos, color, size, life)
 		size = size or 3
+		life = life or 0.2
 		spawn("flash", {
 			Shape = Enum.PartType.Ball,
 			Material = Enum.Material.Neon,
@@ -492,8 +494,8 @@ function Fx.new(refs)
 			Transparency = 0.05,
 			Size = Vector3.new(size * 0.4, size * 0.4, size * 0.4),
 			CFrame = CFrame.new(pos),
-		}, 0.12, function(part, t)
-			local d = size * (0.4 + 1.0 * t)
+		}, math.min(0.12, life), function(part, t)
+			local d = size * (0.4 + 0.8 * t)
 			part.Size = Vector3.new(d, d, d)
 			part.Transparency = 0.05 + 0.95 * t * t
 		end)
@@ -501,13 +503,13 @@ function Fx.new(refs)
 			Shape = Enum.PartType.Ball,
 			Material = Enum.Material.Neon,
 			Color = color,
-			Transparency = 0.4,
-			Size = Vector3.new(size * 0.6, size * 0.6, size * 0.6),
+			Transparency = 0.55,
+			Size = Vector3.new(size * 0.35, size * 0.35, size * 0.35),
 			CFrame = CFrame.new(pos),
-		}, 0.2, function(part, t)
-			local d = size * (0.6 + 1.0 * t)
+		}, life, function(part, t)
+			local d = size * (0.35 + 0.65 * t)
 			part.Size = Vector3.new(d, d, d)
-			part.Transparency = 0.4 + 0.6 * t
+			part.Transparency = 0.55 + 0.45 * t
 		end)
 		for _ = 1, 3 do
 			local orient = CFrame.new(pos) * CFrame.Angles(math.random() * 6.28, math.random() * 6.28, math.random() * 6.28)
@@ -518,7 +520,7 @@ function Fx.new(refs)
 				Transparency = 0,
 				Size = Vector3.new(0.12, 0.12, length),
 				CFrame = orient,
-			}, 0.16, function(part, t)
+			}, math.min(0.16, life), function(part, t)
 				part.Size = Vector3.new(0.12, 0.12, length * (1 + 0.5 * t))
 				part.Transparency = t
 				part.CFrame = orient
@@ -694,17 +696,23 @@ function Fx.new(refs)
 			local color = kit and kit.color or Color3.fromRGB(255, 220, 140)
 			local weight = relevance(payload.attacker, payload.victim, position)
 			local ground = position - Vector3.new(0, 2.8, 0)
-			self.sparks(position, color, tier == "light" and 4 or 6)
-			self.flare(position, color, tier == "light" and 2.2 or (tier == "heavy" and 3.2 or 4.5))
-			self.sfx(tier == "light" and "hitLight" or "hitHeavy", position, weight, 0.92 + math.random() * 0.16)
-			if tier ~= "light" then
-				self.dust(ground, 5)
+			-- 24명이 동시에 싸우는 서버: 내가 관여하지 않은 먼 교전은 파트를 만들지 않고 소리만 약하게 낸다
+			local far = weight < fx.FarVfxCut
+			if not far then
+				self.sparks(position, color, tier == "light" and 4 or 6)
+				self.flare(position, color, fx.HitFlareScale[tier], fx.HitFlareLife)
 			end
-			if tier == "heavy" then
-				self.crater(ground, 8, nil)
-			elseif tier == "ult" then
-				self.crater(ground, 12, nil)
-				self.ring(ground, color, 14)
+			self.sfx(tier == "light" and "hitLight" or "hitHeavy", position, weight, 0.92 + math.random() * 0.16)
+			if not far then
+				if tier ~= "light" then
+					self.dust(ground, 5)
+				end
+				if tier == "heavy" then
+					self.crater(ground, 8, nil)
+				elseif tier == "ult" then
+					self.crater(ground, 12, nil)
+					self.ring(ground, color, 14)
+				end
 			end
 			if weight > 0 then
 				self.shake(fx.Shake[tier] * weight, fx.FovPunch[tier] * weight)
@@ -714,7 +722,12 @@ function Fx.new(refs)
 			end
 			-- 맞은 자리에 숫자를 띄운다(내 타격=금색, 내가 맞으면 흰색/강타=빨강)
 			local mine = payload.attacker == localId
-			self.damageNumber(position, payload.amount, mine, tier)
+			local involved = mine or payload.victim == localId
+			local cam = workspace.CurrentCamera
+			local near = cam ~= nil and (cam.CFrame.Position - position).Magnitude <= fx.DamageNumberRange
+			if involved or near then
+				self.damageNumber(position, payload.amount, mine, tier)
+			end
 			if mine then
 				Hud.registerHit(refs, 1)
 			end
