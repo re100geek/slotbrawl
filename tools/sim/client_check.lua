@@ -983,10 +983,21 @@ if fxInst then
 	end
 	check("U57b 같은 9종이 가까우면 정상 연출(최소 7종 파티클)", shown >= 7, tostring(shown))
 	-- 내가 관여한 교전은 멀어도 연출 유지
-	local selfId = fxInst.localId
+	G.SET_LOCAL_PLAYER(player)
+	local selfFx = Fx.new(gui)
+	local selfId = selfFx.localId
 	if selfId then
+		local fxInst = selfFx
+		local function flush()
+			for _ = 1, 100 do
+				fxInst.step(0.05)
+			end
+		end
 		fxInst.handle({ kind = "block", attacker = selfId, victim = "P:901", position = far })
 		check("U57c 내가 관여한 먼 교전은 VFX 유지", fxInst.liveParts() > 0)
+		flush()
+		fxInst.handle({ kind = "ko", killer = selfId, victim = "P:901", position = far })
+		check("U57e 내가 킬한 먼 ko(절벽 낙하 등)도 VFX 유지", fxInst.liveParts() > 0)
 		flush()
 	end
 	-- 상한에서도 내 타격 숫자는 버리지 않는다

@@ -693,7 +693,7 @@ function Fx.new(refs)
 		local position = toVec(payload.position)
 		local fx = Config.Fx
 		-- 내가 관여하지 않은 먼 교전은 모든 종류의 파티클을 생략한다(소리·내 토스트/플래시는 유지)
-		local far = relevance(payload.attacker or payload.id, payload.victim, position) < fx.FarVfxCut
+		local far = relevance(payload.attacker or payload.killer or payload.id, payload.victim, position) < fx.FarVfxCut
 
 		if kind == "hit" then
 			local tier = TIER[payload.tier] or "light"
