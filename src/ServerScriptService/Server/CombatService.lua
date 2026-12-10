@@ -146,8 +146,10 @@ end
 -- 시전자 앞 직선 위의 적들(가까운 순). halfWidth = 선에서 허용되는 옆 거리.
 local function enemiesAlongLine(actor, origin, look, range, halfWidth)
 	local list = {}
+	local now = Roster.now()
 	for _, other in ipairs(Roster.aliveActors()) do
-		if other ~= actor then
+		-- 무적(스폰·대시·컷씬) 대상은 선 위에 있어도 건너뛴다: 뒤의 적이 가려지지 않게
+		if other ~= actor and now >= other.invulnUntil then
 			local rel = flat(Roster.position(other) - origin)
 			local along = rel:Dot(look)
 			if along >= 0 and along <= range then
@@ -183,6 +185,8 @@ function CombatService.ko(victim, killer, reason)
 	end
 	local now = Roster.now()
 	local wasInCutscene = victim.cutsceneUntil > now
+	local casterId = victim.cutsceneCasterId or victim.id
+	local partner = victim.cutscenePartner
 	victim.alive = false
 	victim.hp = 0
 	victim.respawnAt = now + Config.FFA.RespawnTime
@@ -192,8 +196,7 @@ function CombatService.ko(victim, killer, reason)
 	victim.cutsceneUntil = 0
 	victim.castUntil = 0
 	if wasInCutscene then
-		-- 컷씬 도중 사망: 클라이언트 카메라를 즉시 되돌린다
-		Net.fireAll("Cutscene", { abort = true, casterId = victim.id })
+		CombatService.releaseCutscene(victim, partner, casterId)
 	end
 	Net.fireAll("Fx", {
 		kind = "ko",
@@ -206,6 +209,27 @@ function CombatService.ko(victim, killer, reason)
 		CombatService.onKo(victim, killer, reason or "hit")
 	end
 	return true
+end
+
+-- 컷씬 도중 한쪽이 죽거나 나가면 양쪽을 즉시 풀고 클라이언트 카메라도 되돌린다.
+-- casterId 는 항상 "시전자" id, victimId 는 그랩 상대 id 로 보내 두 클라이언트가 모두 매칭하게 한다.
+function CombatService.releaseCutscene(actor, partner, casterId)
+	local now = Roster.now()
+	casterId = casterId or actor.cutsceneCasterId or actor.id
+	partner = partner or actor.cutscenePartner
+	local victimId = nil
+	if partner then
+		victimId = (casterId == actor.id) and partner.id or actor.id
+		if partner.cutscenePartner == actor then
+			partner.cutsceneUntil = 0
+			partner.invulnUntil = math.min(partner.invulnUntil, now)
+			partner.cutscenePartner = nil
+			partner.cutsceneCasterId = nil
+		end
+	end
+	actor.cutscenePartner = nil
+	actor.cutsceneCasterId = nil
+	Net.fireAll("Cutscene", { abort = true, casterId = casterId, victimId = victimId })
 end
 
 -- 모든 타격이 지나가는 단일 관문.
@@ -278,7 +302,7 @@ function CombatService.damage(attacker, victim, amount, opts)
 		victim.stunUntil = math.max(victim.stunUntil, now + stun)
 		victim.guardUntil = 0
 		local knock = opts.knock or cfg.LightKnockback
-		local launch = opts.launch or ((tier == "light") and 6 or 14)
+		local launch = opts.launch or ((tier == "light") and cfg.Launch.light or cfg.Launch.heavy)
 		setVelocity(victim, direction * knock + Vector3.new(0, launch, 0))
 		Net.fireAll("Fx", {
 			kind = "hit",
@@ -331,7 +355,7 @@ function CombatService.attack(actor)
 	actor.guardUntil = 0
 
 	local target = nearestInCone(actor, kit.m1.range)
-	local _, origin = lookVector(actor)
+	local swingLook, origin = lookVector(actor)
 	Net.fireAll("Fx", {
 		kind = "swing",
 		id = actor.id,
@@ -339,6 +363,7 @@ function CombatService.attack(actor)
 		index = index,
 		finisher = isFinisher,
 		position = vec(origin),
+		direction = vec(swingLook),
 	})
 	local result = "miss"
 	if target then
@@ -348,7 +373,7 @@ function CombatService.attack(actor)
 			tier = isFinisher and "heavy" or "light",
 			finisher = isFinisher,
 			knock = isFinisher and kit.m1.knock or cfg.LightKnockback,
-			launch = isFinisher and 12 or 4,
+			launch = isFinisher and cfg.Launch.finisher or cfg.Launch.light,
 		})
 	end
 	if isFinisher then
@@ -358,6 +383,12 @@ function CombatService.attack(actor)
 end
 
 ----------------------------------------------------------------- 스킬 아키타입
+-- 선딜 중 스턴/컷씬에 걸리면 예약된 스킬은 발동하지 않는다
+local function interrupted(actor)
+	local now = Roster.now()
+	return not actor.alive or Roster.actors[actor.id] ~= actor or now < actor.stunUntil or now < actor.cutsceneUntil
+end
+
 -- 각 함수는 선딜 뒤 실행된다. look 은 시전 시점 방향을 고정해 쓴다.
 local ARCHETYPES = {}
 
@@ -367,7 +398,7 @@ local function skillOpts(skill, extra)
 		tier = "heavy",
 		guardBreak = skill.guardBreak,
 		knock = skill.knock,
-		launch = 12,
+		launch = Config.Combat.Launch.skill,
 	}
 	for key, value in pairs(extra or {}) do
 		opts[key] = value
@@ -440,8 +471,8 @@ ARCHETYPES.dash_blast = function(actor, kit, skill, dmgMul, look)
 		planar = planar.Unit * limit
 		target = Vector3.new(planar.X, origin.Y, planar.Z)
 	end
-	local travel = 0.30
-	setVelocity(actor, look * (skill.range / travel) + Vector3.new(0, 4, 0))
+	local travel = skill.travel or Config.Combat.BlastTravel
+	setVelocity(actor, look * (skill.range / travel) + Vector3.new(0, Config.Combat.BlastLift, 0))
 	Net.fireAll("Fx", {
 		kind = "skill_fx",
 		archetype = skill.archetype,
@@ -452,7 +483,7 @@ ARCHETYPES.dash_blast = function(actor, kit, skill, dmgMul, look)
 		length = skill.range,
 	})
 	CombatService.schedule(Roster.now() + travel, function()
-		if not actor.alive then
+		if interrupted(actor) then
 			return
 		end
 		Net.fireAll("Fx", { kind = "blast", position = vec(target), radius = skill.radius, kitId = kit.id })
@@ -493,7 +524,7 @@ ARCHETYPES.grapple_pull = function(actor, kit, skill, dmgMul, look)
 		local pullTo = origin + look * skill.pullGap
 		placeActor(victim, Vector3.new(pullTo.X, Roster.position(victim).Y, pullTo.Z))
 	end
-	CombatService.damage(actor, victim, skill.damage * dmgMul, skillOpts(skill, { direction = look, launch = 24 }))
+	CombatService.damage(actor, victim, skill.damage * dmgMul, skillOpts(skill, { direction = look, launch = Config.Combat.Launch.pull }))
 	return 1
 end
 
@@ -523,11 +554,21 @@ function CombatService.skill(actor)
 	local look = lookVector(actor)
 	local windup = skill.windup or 0
 	actor.castUntil = now + windup
-	Net.fireAll("Fx", { kind = "skill_cast", id = actor.id, kitId = kit.id, archetype = skill.archetype })
+	Net.fireAll("Fx", {
+		kind = "skill_cast",
+		id = actor.id,
+		kitId = kit.id,
+		archetype = skill.archetype,
+		windup = windup,
+		position = vec(Roster.position(actor)),
+		direction = vec(look),
+	})
 	CombatService.schedule(now + windup, function()
-		if actor.alive and Roster.actors[actor.id] == actor then
-			run(actor, kit, skill, dmgMul, look)
+		if interrupted(actor) then
+			actor.castUntil = 0
+			return
 		end
+		run(actor, kit, skill, dmgMul, look)
 	end)
 	return true
 end
@@ -571,6 +612,15 @@ function CombatService.ult(actor)
 		victim.combo = 0
 	end
 	actor.pendingUlt = { kitId = kit.id, at = now + ult.impactTime }
+	-- 양방향 파트너 연결 + 관성 제거(넉백 중 컷씬 진입 시 절벽 낙사/원점 이탈 방지)
+	actor.cutscenePartner = victim
+	actor.cutsceneCasterId = actor.id
+	setVelocity(actor, Vector3.new(0, 0, 0))
+	if victim then
+		victim.cutscenePartner = actor
+		victim.cutsceneCasterId = actor.id
+		setVelocity(victim, Vector3.new(0, 0, 0))
+	end
 
 	Net.fireAll("Cutscene", {
 		kitId = kit.id,
@@ -598,7 +648,7 @@ function CombatService.ult(actor)
 						force = true,
 						ignoreGuard = true,
 						knock = ult.knock,
-						launch = 28,
+						launch = Config.Combat.Launch.grab,
 						stun = Config.Combat.FinisherStun,
 						direction = direction,
 					})
@@ -614,7 +664,7 @@ function CombatService.ult(actor)
 						tier = "ult",
 						ignoreGuard = true,
 						knock = ult.knock,
-						launch = 24,
+						launch = Config.Combat.Launch.beam,
 						stun = Config.Combat.FinisherStun,
 						direction = look,
 					})
@@ -637,7 +687,12 @@ end
 
 ----------------------------------------------------------------- 가드 · 대시
 function CombatService.guard(actor, pressed)
+	local now = Roster.now()
 	if not pressed then
+		-- 가드를 실제로 올렸다 내릴 때만 재가드 쿨다운 시작
+		if actor.guardUntil > now then
+			actor.guardReadyAt = now + Config.Combat.GuardCooldown
+		end
 		actor.guardUntil = 0
 		return true
 	end
@@ -645,7 +700,13 @@ function CombatService.guard(actor, pressed)
 	if not ok then
 		return false
 	end
-	local now = Roster.now()
+	-- 이미 가드 중이면 guardStart 를 갱신하지 않는다(퍼펙트 창 무한 연장 방지)
+	if actor.guardUntil > now then
+		return true
+	end
+	if now < (actor.guardReadyAt or 0) then
+		return false, "cooldown"
+	end
 	actor.guardStart = now
 	actor.guardUntil = now + Config.Combat.GuardMaxHold
 	return true
@@ -669,7 +730,8 @@ function CombatService.dash(actor, direction)
 		dir = lookVector(actor)
 	else
 		dir = Vector3.new(tonumber(dir[1]) or 0, 0, tonumber(dir[3]) or 0)
-		if dir.Magnitude < 0.05 then
+		-- NaN 은 모든 비교가 false 라서 "< 0.05" 로는 못 거른다
+		if not (dir.Magnitude >= 0.05) or dir.Magnitude == math.huge then
 			dir = lookVector(actor)
 		else
 			dir = dir.Unit
@@ -681,7 +743,7 @@ function CombatService.dash(actor, direction)
 end
 
 ----------------------------------------------------------------- 틱
-local function recentAttacker(actor)
+function CombatService.recentAttacker(actor)
 	local now = Roster.now()
 	if actor.lastHitBy and now - actor.lastHitAt <= Config.FFA.KoAssistWindow then
 		local killer = Roster.byId(actor.lastHitBy)
@@ -718,14 +780,14 @@ function CombatService.update(dt)
 		if actor.alive then
 			local pos = Roster.position(actor)
 			if pos.Y < Config.Arena.VoidY then
-				CombatService.ko(actor, recentAttacker(actor), "void")
+				CombatService.ko(actor, CombatService.recentAttacker(actor), "void")
 			elseif not actor.isBot then
 				local character = actor.player and actor.player.Character
 				local humanoid = character and character:FindFirstChild("Humanoid")
 				if humanoid then
 					local speed = CombatService.BASE_WALKSPEED
 					if Roster.isGuarding(actor) then
-						speed = speed * 0.6
+						speed = speed * Config.Combat.GuardWalkMul
 					end
 					if now < actor.stunUntil or now < actor.cutsceneUntil or now < actor.castUntil then
 						speed = 0

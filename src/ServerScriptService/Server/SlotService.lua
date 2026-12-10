@@ -102,7 +102,8 @@ end
 -- 즉시 롤(조인 시 초기 지급, 테스트용). 컷씬 중이면 예약한다.
 function SlotService.rollActor(actor, reason)
 	local result = drawResult(actor, reason)
-	if Roster.now() < actor.cutsceneUntil then
+	-- 컷씬 중이거나 KO 대기 중이면 예약했다가 풀리면 적용한다
+	if Roster.now() < actor.cutsceneUntil or not actor.alive then
 		actor.pendingRoll = result
 		return result, true
 	end
@@ -124,7 +125,7 @@ function SlotService.globalRoll()
 	local now = Roster.now()
 	local rolled = 0
 	for _, actor in ipairs(Roster.all()) do
-		if actor.alive then
+		do
 			if actor.skipNextRoll then
 				actor.skipNextRoll = false
 			else
@@ -148,7 +149,7 @@ function SlotService.update(dt)
 	end
 	-- 컷씬이 끝난 전투원의 예약 롤을 적용
 	for _, actor in ipairs(Roster.all()) do
-		if actor.pendingRoll and now >= actor.cutsceneUntil then
+		if actor.pendingRoll and actor.alive and now >= actor.cutsceneUntil then
 			local result = actor.pendingRoll
 			actor.pendingRoll = nil
 			applyResult(actor, result)

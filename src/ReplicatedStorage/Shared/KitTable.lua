@@ -56,7 +56,7 @@ KitTable.Kits = {
 		skill = {
 			name = "JET DETONATION", archetype = "dash_blast",
 			range = 20, damage = 20, cd = 7.5, guardBreak = true,
-			radius = 9, knock = 52, windup = 0.28,
+			radius = 9, knock = 52, windup = 0.28, travel = 0.30,
 		},
 		ult = {
 			name = "VORTEX DETONATOR", type = "grab",
@@ -68,6 +68,7 @@ KitTable.Kits = {
 		id = "thunder_flash",
 		name = "THUNDER FLASH",
 		short = "VOLT",
+		swingStyle = "slash",
 		rarity = "rare",
 		color = Color3.fromRGB(255, 224, 56),
 		accent = Color3.fromRGB(240, 248, 255),
@@ -88,6 +89,7 @@ KitTable.Kits = {
 		id = "saw_fiend",
 		name = "RIPCORD FIEND",
 		short = "RIPCORD",
+		swingStyle = "slash",
 		rarity = "epic",
 		color = Color3.fromRGB(255, 92, 34),
 		accent = Color3.fromRGB(164, 170, 182),

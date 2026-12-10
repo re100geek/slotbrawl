@@ -44,7 +44,7 @@ Hud.SLOT_FRAME_NAMES = { "white", "blue", "gold" }
 -- 상단 한 줄 (전 뷰포트 공통)
 Hud.TOP = {
 	statusPanel = { anchor = { 0, 0 }, pos = { 0, 8, 0, 8 }, size = { 120, 52 } },
-	rollTimer = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 8 }, size = { 92, 44 } },
+	rollTimer = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 8 }, size = { 100, 44 } },
 	koChip = { anchor = { 1, 0 }, pos = { 1, -8, 0, 8 }, size = { 96, 44 } },
 }
 
@@ -52,6 +52,8 @@ Hud.PORTRAIT = {
 	slotBar = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 66 }, size = { 340, 56 } },
 	slotButton = { w = 108, h = 48, xs = { 4, 116, 228 }, y = 4 },
 	banner = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 130 }, size = { 320, 40 } },
+	-- 리스폰 카운트다운 등: 배너 바로 아래로 분리(두 요소가 같은 자리를 쓰지 않게)
+	centerInfo = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 176 }, size = { 280, 40 } },
 	attackButton = { anchor = { 1, 1 }, pos = { 1, -12, 1, -112 }, size = { 76, 76 } },
 	skillButton = { anchor = { 1, 1 }, pos = { 1, -96, 1, -112 }, size = { 76, 76 } },
 	ultButton = { anchor = { 1, 1 }, pos = { 1, -12, 1, -196 }, size = { 76, 60 } },
@@ -64,6 +66,7 @@ Hud.LANDSCAPE = {
 	slotBar = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 58 }, size = { 264, 54 } },
 	slotButton = { w = 82, h = 46, xs = { 5, 91, 177 }, y = 4 },
 	banner = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 118 }, size = { 320, 38 } },
+	centerInfo = { anchor = { 0.5, 0 }, pos = { 0.5, 0, 0, 160 }, size = { 280, 32 } },
 	attackButton = { anchor = { 1, 1 }, pos = { 1, -108, 1, -12 }, size = { 68, 68 } },
 	skillButton = { anchor = { 1, 1 }, pos = { 1, -184, 1, -12 }, size = { 68, 68 } },
 	ultButton = { anchor = { 1, 1 }, pos = { 1, -260, 1, -12 }, size = { 68, 68 } },
@@ -137,9 +140,10 @@ local function buildSlotCard(bar, index)
 	local frameColor = Hud.SLOT_FRAME_COLORS[index]
 	local button = Instance.new("TextButton")
 	button.Name = "slotBtn" .. index
-	button.AnchorPoint = Vector2.new(0, 0)
+	-- 중앙 기준: UIScale 팝인과 RollBurst 링의 중심이 같아진다
+	button.AnchorPoint = Vector2.new(0.5, 0.5)
 	button.Size = UDim2.fromOffset(108, 48)
-	button.Position = UDim2.fromOffset(4 + (index - 1) * 112, 4)
+	button.Position = UDim2.fromOffset(4 + (index - 1) * 112 + 54, 4 + 24)
 	button.BackgroundColor3 = Color3.fromRGB(26, 30, 42)
 	button.BorderSizePixel = 0
 	button.AutoButtonColor = false
@@ -151,6 +155,7 @@ local function buildSlotCard(bar, index)
 	local frame = stroke(button, 3, frameColor)
 	frame.Name = "Frame"
 	if index == 3 then
+		-- UIGradient 는 스트로크 색에 곱해진다. 노란 바탕에 곱하면 주황으로 죽으므로 흰색 바탕으로 둔다.
 		-- 금빛 프레임은 위아래로 밝기가 다른 그라데이션으로 금속 느낌을 낸다
 		local ok, gradient = pcall(function()
 			local g = Instance.new("UIGradient")
@@ -163,8 +168,8 @@ local function buildSlotCard(bar, index)
 			g.Parent = frame
 			return g
 		end)
-		if not ok then
-			gradient = nil
+		if ok and gradient then
+			frame.Color = Color3.new(1, 1, 1)
 		end
 	end
 
@@ -227,8 +232,8 @@ local function buildSlotCard(bar, index)
 	cd.Parent = button
 	local cdLabel = textLabel(button, {
 		Name = "CdText",
-		Size = UDim2.fromOffset(30, 11),
-		Position = UDim2.new(1, -34, 0, 3),
+		Size = UDim2.fromOffset(28, 11),
+		Position = UDim2.new(1, -32, 0, 3),
 		TextSize = 10,
 		TextXAlignment = Enum.TextXAlignment.Right,
 		Text = "",
@@ -236,7 +241,7 @@ local function buildSlotCard(bar, index)
 	})
 	local syn = textLabel(button, {
 		Name = "Synergy",
-		Size = UDim2.fromOffset(30, 11),
+		Size = UDim2.fromOffset(26, 11),
 		Position = UDim2.fromOffset(20, 3),
 		TextSize = 10,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -300,7 +305,7 @@ end
 
 local function setCardActive(card, active)
 	card.active = active
-	card.frameStroke.Thickness = active and 5 or 3
+	card.frameStroke.Thickness = active and 4 or 3
 	card.innerStroke.Transparency = active and 0.15 or 0.55
 	card.button.BackgroundColor3 = active and Color3.fromRGB(44, 50, 70) or Color3.fromRGB(26, 30, 42)
 end
@@ -368,7 +373,7 @@ function Hud.build(parentGui)
 		Font = Enum.Font.FredokaOne,
 		Text = "ROLL 0:30",
 		TextColor3 = COLORS.ink,
-		TextSize = 17,
+		TextSize = 15,
 	})
 
 	-- KO 칩 ---------------------------------------------------------------
@@ -408,7 +413,7 @@ function Hud.build(parentGui)
 		button.Font = Enum.Font.FredokaOne
 		button.Text = text
 		button.TextColor3 = textColor or COLORS.ink
-		button.TextSize = 17
+		button.TextSize = 15
 		button.TextTruncate = Enum.TextTruncate.AtEnd
 		button.AutoButtonColor = true
 		return button
@@ -444,12 +449,12 @@ function Hud.build(parentGui)
 	local centerInfo = textLabel(root, {
 		Name = "centerInfo",
 		Size = UDim2.fromOffset(280, 40),
-		Position = UDim2.new(0.5, -140, 0.5, -80),
 		Font = Enum.Font.FredokaOne,
 		TextColor3 = COLORS.cream,
 		TextScaled = true,
 	})
 	centerInfo.TextStrokeTransparency = 0.25
+	placeRect(centerInfo, Hud.PORTRAIT.centerInfo)
 	refs.centerInfo = centerInfo
 
 	return refs
@@ -473,9 +478,10 @@ function Hud.applyLayout(refs, viewport)
 	local cell = layout.slotButton
 	for i, card in ipairs(refs.slotCards) do
 		card.button.Size = UDim2.fromOffset(cell.w, cell.h)
-		card.button.Position = UDim2.fromOffset(cell.xs[i], cell.y)
+		card.button.Position = UDim2.fromOffset(cell.xs[i] + cell.w / 2, cell.y + cell.h / 2)
 	end
 	placeRect(refs.banner, layout.banner)
+	placeRect(refs.centerInfo, layout.centerInfo)
 	for _, key in ipairs(Hud.COMBAT_BUTTONS) do
 		if refs[key] then
 			placeRect(refs[key], layout[key])
@@ -587,7 +593,7 @@ local function burst(refs, card, color)
 	ring.Name = "RollBurst"
 	ring.AnchorPoint = Vector2.new(0.5, 0.5)
 	local size = card.button.Size
-	ring.Position = UDim2.new(0, card.button.Position.X.Offset + size.X.Offset / 2, 0, card.button.Position.Y.Offset + size.Y.Offset / 2)
+	ring.Position = UDim2.new(0, card.button.Position.X.Offset, 0, card.button.Position.Y.Offset)
 	ring.Size = size
 	ring.BackgroundTransparency = 1
 	ring.BorderSizePixel = 0
@@ -608,7 +614,7 @@ local function burst(refs, card, color)
 end
 
 -- 카드 한 장이 "펑": 작게 시작 → 크게 튀어나옴 → 바운스로 안착(+ 기울기 흔들림, 흰 플래시, 충격 링)
-local function popCard(refs, card, color)
+local function popCard(refs, card, color, token)
 	local big = Config.Fx.RollPopScale
 	card.scale.Scale = 0.55
 	card.button.Rotation = (card.index % 2 == 0) and -7 or 7
@@ -619,6 +625,10 @@ local function popCard(refs, card, color)
 	}):Play()
 	burst(refs, card, color)
 	task.delay(0.09, function()
+		-- 재롤이 시작됐으면 이전 롤의 안착 트윈이 새 연출을 덮지 않게 한다
+		if token and refs.rollToken ~= token then
+			return
+		end
 		TweenService:Create(card.scale, TweenInfo.new(0.34, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
 			Scale = 1,
 		}):Play()
@@ -629,7 +639,7 @@ local function popCard(refs, card, color)
 			BackgroundTransparency = 1,
 		}):Play()
 		TweenService:Create(card.frameStroke, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Thickness = card.active and 5 or 3,
+			Thickness = card.active and 4 or 3,
 		}):Play()
 	end)
 end
@@ -665,7 +675,7 @@ function Hud.playRoll(refs, payload)
 				card.synergy.Text = synergy.kind == "triple" and "x3" or "x2"
 				card.synergy.Visible = true
 			end
-			popCard(refs, card, KitTable.rarityColor(rarityId))
+			popCard(refs, card, KitTable.rarityColor(rarityId), token)
 		end)
 	end
 end

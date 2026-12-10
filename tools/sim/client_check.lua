@@ -57,7 +57,7 @@ local function inside(r, vp)
 	return r and r.x >= -0.5 and r.y >= -0.5 and r.x + r.w <= vp.w + 0.5 and r.y + r.h <= vp.h + 0.5
 end
 
-local PANELS = { "statusPanel", "rollTimer", "koChip", "slotBar" }
+local PANELS = { "statusPanel", "rollTimer", "koChip", "slotBar", "banner", "centerInfo" }
 local BUTTONS = { "attackButton", "skillButton", "ultButton", "guardButton", "dashButton" }
 local viewports = {
 	{ name = "390x844 세로", w = 390, h = 844 },
@@ -89,7 +89,7 @@ for _, vp in ipairs(viewports) do
 			insideDetail = string.format("%s %s", item.name, item.rect and string.format("%.0f,%.0f %.0fx%.0f", item.rect.x, item.rect.y, item.rect.w, item.rect.h) or "없음")
 		end
 	end
-	check(string.format("U2 [%s] 패널·슬롯·버튼 12개가 화면 안", label), allInside and #items == 12, insideDetail)
+	check(string.format("U2 [%s] 패널 6·슬롯 3·버튼 5(14개)가 화면 안", label), allInside and #items == 14, insideDetail)
 
 	local minOk, minDetail = true, ""
 	for _, item in ipairs(items) do
@@ -129,6 +129,29 @@ for _, vp in ipairs(viewports) do
 		s.x + s.w <= t.x and t.x + t.w <= k.x and math.abs(s.y - t.y) <= 10 and math.abs(t.y - k.y) <= 10)
 end
 
+-- banner / centerInfo 가 어느 화면에서도 서로 겹치지 않고 슬롯 바와도 분리(회귀: 844x390 에서 92% 겹침)
+for _, vp in ipairs(viewports) do
+	G.SET_VIEWPORT(vp.w, vp.h)
+	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h))
+	local b, c, bar = rectOf(gui.banner), rectOf(gui.centerInfo), rectOf(gui.slotBar)
+	check(string.format("U7b [%s] banner·centerInfo·slotBar 세로로 분리(겹침 0)", vp.name),
+		not G.UI_OVERLAP(b, c) and not G.UI_OVERLAP(b, bar) and not G.UI_OVERLAP(c, bar) and b.y < c.y,
+		string.format("banner y=%.0f..%.0f center y=%.0f..%.0f", b.y, b.y + b.h, c.y, c.y + c.h))
+	local roll, guard = gui.rollTimer, gui.guardButton
+	local rr = rectOf(roll)
+	check(string.format("U7c [%s] rollTimer 폭 100 이상 · 글자 15 이하(말줄임 여유)", vp.name),
+		rr.w >= 100 and gui.rollLabel.TextSize <= 15 and guard.TextSize <= 15)
+end
+
+-- 슬롯 카드는 중앙 기준(AnchorPoint 0.5/0.5): 팝인 스케일과 RollBurst 의 중심이 일치
+local anchorOk = true
+for _, card in ipairs(gui.slotCards) do
+	if card.button.AnchorPoint.X ~= 0.5 or card.button.AnchorPoint.Y ~= 0.5 then
+		anchorOk = false
+	end
+end
+check("U7d 슬롯 카드 AnchorPoint = (0.5, 0.5)", anchorOk)
+
 -- 슬롯 프레임 색 ---------------------------------------------------------
 local function colorEq(a, b)
 	return a and b and math.abs(a.R - b.R) < 0.01 and math.abs(a.G - b.G) < 0.01 and math.abs(a.B - b.B) < 0.01
@@ -136,10 +159,16 @@ end
 local white, blue, gold = Hud.SLOT_FRAME_COLORS[1], Hud.SLOT_FRAME_COLORS[2], Hud.SLOT_FRAME_COLORS[3]
 check("U8 슬롯 프레임 색: 흰색 / 파란색 / 금빛 노랑",
 	colorEq(gui.slotCards[1].frameStroke.Color, white) and colorEq(gui.slotCards[2].frameStroke.Color, blue)
-		and colorEq(gui.slotCards[3].frameStroke.Color, gold)
+		and colorEq(gui.slotCards[1].frameColor, white) and colorEq(gui.slotCards[2].frameColor, blue)
+		and colorEq(gui.slotCards[3].frameColor, gold)
 		and white.R > 0.9 and white.G > 0.9 and white.B > 0.9
 		and blue.B > 0.9 and blue.R < 0.4
 		and gold.R > 0.95 and gold.G > 0.7 and gold.B < 0.3)
+-- 금빛 스트로크는 UIGradient 에 곱해지므로 바탕은 흰색이어야 주황으로 죽지 않는다
+local goldStroke = gui.slotCards[3].frameStroke
+local goldGradient = goldStroke:FindFirstChildOfClass("UIGradient")
+check("U8b 금빛 프레임: UIGradient 가 있으면 스트로크 바탕은 흰색(이중 승산 방지)",
+	(goldGradient ~= nil and colorEq(goldStroke.Color, Color3.new(1, 1, 1))) or (goldGradient == nil and colorEq(goldStroke.Color, gold)))
 check("U9 세 프레임 색이 서로 확연히 다름", not colorEq(white, blue) and not colorEq(blue, gold) and not colorEq(white, gold))
 
 -- 갱신 -------------------------------------------------------------------
@@ -169,7 +198,7 @@ check("U15 슬롯 카드에 키트 이름 표시", gui.slotCards[1].name.Text ==
 	and gui.slotCards[3].kitId == "infinite_void")
 check("U16 키트 희귀도 색은 카드 안쪽 막대(프레임 색과 분리)",
 	colorEq(gui.slotCards[3].rarityBar.BackgroundColor3, KitTable.rarityColor("mythic"))
-		and colorEq(gui.slotCards[3].frameStroke.Color, gold))
+		and colorEq(gui.slotCards[3].frameColor, gold))
 check("U17 활성 슬롯 표시(2번) · 스킬 쿨다운 4.2 → 5 표시",
 	gui.slotCards[2].active == true and gui.slotCards[1].active == false and gui.slotCards[2].cdText.Text == "5"
 		and gui.slotCards[1].cdText.Text == "")

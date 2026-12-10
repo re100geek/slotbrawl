@@ -24,7 +24,7 @@ local Cutscene = {}
 local UP = Vector3.new(0, 1, 0)
 local LETTERBOX = 0.10
 local SAFETY_PAD = 0.5
-local IMPACT_HOLD = 0.14
+local IMPACT_HOLD = Config.Fx.ImpactHold
 
 local function toVec(arr, fallback)
 	if type(arr) == "table" and arr[1] then
@@ -225,8 +225,10 @@ local function impactEvent(events, p, kitId)
 			local to = c.frame.C + c.frame.F * p.range + Vector3.new(0, 3, 0)
 			movingOrb(c.fx, from, to, 12, c.color, math.max(0.3, p.duration - p.impact))
 			c.fx.trail(c.frame.C + Vector3.new(0, 3, 0), c.frame.F, p.range, c.color)
-			c.fx.ring(to - Vector3.new(0, 3, 0), c.color, 14)
-			c.fx.crater(to - Vector3.new(0, 3, 0) - Vector3.new(0, 2.8, 0), 12, nil)
+			-- 링/크레이터는 바닥 높이에: to 는 이미 공중(+3)이라 ground 의 Y 를 쓴다
+			local landing = Vector3.new(to.X, ground.Y, to.Z)
+			c.fx.ring(landing, c.color, 14)
+			c.fx.crater(landing, 12, nil)
 		else
 			c.fx.crater(ground, 12, nil)
 			c.fx.ring(ground, c.color, 16)
@@ -339,7 +341,9 @@ function Cutscene.new(playerGui, fx)
 		end
 		if payload.abort then
 			-- 시전자가 컷씬 중 사망: 내가 그 컷씬을 보고 있었다면 즉시 복원
-			if cameraRun and (payload.casterId == cameraRun.casterId) then
+			-- 시전자·그랩 상대 어느 쪽이 죽거나 나가도(서버는 항상 시전자 id 를 보냄) 같은 컷씬이면 복원
+			if cameraRun and (payload.casterId == cameraRun.casterId
+				or (payload.victimId ~= nil and payload.victimId == cameraRun.victimId)) then
 				self.abort()
 			end
 			return
@@ -373,6 +377,7 @@ function Cutscene.new(playerGui, fx)
 			b2 = beats[2],
 			kitId = kit.id,
 			casterId = payload.casterId,
+			victimId = payload.victimId,
 			frame = frame,
 			events = {},
 			camera = involved,

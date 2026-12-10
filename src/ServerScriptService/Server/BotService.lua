@@ -243,11 +243,11 @@ local function think(actor, now)
 		CombatService.skill(actor)
 		return
 	end
-	if dist <= kit.m1.range * 0.9 then
+	if dist <= kit.m1.range * Config.Bot.AttackRangeMul then
 		CombatService.attack(actor)
-		if dist < 9 and not bot.guardUntil and math.random() < Config.Bot.GuardChance * 0.35 then
+		if dist < Config.Bot.GuardRange and not bot.guardUntil and math.random() < Config.Bot.GuardChance then
 			CombatService.guard(actor, true)
-			bot.guardUntil = now + 0.4
+			bot.guardUntil = now + Config.Bot.GuardHold
 		end
 	end
 end
@@ -268,7 +268,7 @@ local function move(actor, dt)
 			local delta = Roster.position(target) - pos
 			delta = Vector3.new(delta.X, 0, delta.Z)
 			local kit = SlotService.activeKit(actor)
-			local keep = kit and kit.m1.range * 0.6 or 4
+			local keep = kit and kit.m1.range * Config.Bot.KeepRangeMul or 4
 			if delta.Magnitude > keep then
 				step = delta.Unit * Config.Bot.WalkSpeed * dt
 				moving = true

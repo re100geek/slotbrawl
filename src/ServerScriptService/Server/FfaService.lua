@@ -185,12 +185,21 @@ local function syncProp(actor)
 		prop.Material = Enum.Material.Neon
 		prop.Color = want.color
 		prop.Size = Vector3.new(want.size[1], want.size[2], want.size[3])
+		local rotation = CFrame.new()
+		if want.round then
+			-- 톱날: 원형 Cylinder(축이 X 라서 두께를 X 로, 원반 면이 Z 를 보게 90도 돌려 붙인다)
+			pcall(function()
+				prop.Shape = Enum.PartType.Cylinder
+				prop.Size = Vector3.new(want.size[3], want.size[1], want.size[2])
+				rotation = CFrame.Angles(0, math.rad(90), 0)
+			end)
+		end
 		prop.CanCollide = false
 		prop.CanQuery = false
 		prop.Massless = true
 		prop:SetAttribute("kit", kit.id)
 		pcall(function()
-			prop.CFrame = grip.CFrame * CFrame.new(0, -0.4, -1.8)
+			prop.CFrame = grip.CFrame * CFrame.new(0, -0.4, -1.8) * rotation
 		end)
 		prop.Parent = character
 		local weld = Instance.new("WeldConstraint")
@@ -212,7 +221,8 @@ local function syncVisuals(actor)
 		tag.fill.Size = UDim2.fromScale(ratio, 1)
 		tag.fill.BackgroundColor3 = ratio > 0.5 and Color3.fromRGB(96, 220, 120)
 			or (ratio > 0.25 and Color3.fromRGB(255, 200, 84) or Color3.fromRGB(236, 78, 92))
-		tag.badge.Text = kit and string.format("%s · %s", KitTable.Rarities[rarityId].label, kit.short) or ""
+		local rarityInfo = KitTable.Rarities[rarityId or (kit and kit.rarity)]
+		tag.badge.Text = (kit and rarityInfo) and string.format("%s · %s", rarityInfo.label, kit.short) or ""
 		tag.badge.TextColor3 = color
 	end
 
@@ -298,6 +308,9 @@ local function respawn(actor)
 	actor.cutsceneUntil = 0
 	actor.combo = 0
 	actor.lastHitBy = nil
+	actor.lastHitAt = 0
+	actor.cutscenePartner = nil
+	actor.cutsceneCasterId = nil
 	actor.invulnUntil = now + Config.FFA.SpawnProtection
 	if actor.isBot then
 		BotService.setActorVisible(actor, true)
@@ -337,6 +350,17 @@ function FfaService.onPlayerAdded(player)
 end
 
 function FfaService.onPlayerRemoving(player)
+	local leaving = Roster.actorForPlayer(player)
+	if leaving and leaving.cutsceneUntil > Roster.now() then
+		-- 컷씬 중 퇴장: 상대 파트너를 풀고 양쪽 카메라를 되돌린다
+		CombatService.releaseCutscene(leaving)
+	end
+	if leaving and leaving.diedConn then
+		pcall(function()
+			leaving.diedConn:Disconnect()
+		end)
+		leaving.diedConn = nil
+	end
 	local actor = Roster.removePlayer(player)
 	BotService.sync(humanCount())
 	return actor
@@ -355,10 +379,36 @@ function FfaService.onCharacterAdded(player)
 	actor.castUntil = 0
 	actor.cutsceneUntil = 0
 	actor.combo = 0
+	actor.lastHitBy = nil
+	actor.lastHitAt = 0
+	actor.cutscenePartner = nil
+	actor.cutsceneCasterId = nil
 	actor.invulnUntil = Roster.now() + Config.FFA.SpawnProtection
 	actor.tagRefs = nil
 	placeAtFarthestPad(actor)
 	syncVisuals(actor)
+
+	-- Reset Character(컴뱃 로깅) 방지: 서버가 Humanoid.Died 를 직접 듣고 KO 로 귀속한다
+	if actor.diedConn then
+		pcall(function()
+			actor.diedConn:Disconnect()
+		end)
+		actor.diedConn = nil
+	end
+	local character = player.Character
+	local humanoid = character and character:FindFirstChild("Humanoid")
+	if humanoid and humanoid.Died then
+		local ok, conn = pcall(function()
+			return humanoid.Died:Connect(function()
+				if actor.alive and Roster.actors[actor.id] == actor then
+					CombatService.ko(actor, CombatService.recentAttacker(actor), "reset")
+				end
+			end)
+		end)
+		if ok then
+			actor.diedConn = conn
+		end
+	end
 end
 
 local function sendStates()

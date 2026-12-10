@@ -20,8 +20,8 @@ local Hud = require(script.Parent:WaitForChild("Hud"))
 
 local Fx = {}
 
-local DUST_CAP = 24
-local SPARK_CAP = 48
+local DUST_CAP = Config.Fx.DustCap
+local SPARK_CAP = Config.Fx.SparkCap
 
 local function toVec(arr, fallback)
 	if type(arr) == "table" and arr[1] then
@@ -303,6 +303,58 @@ function Fx.new(refs)
 		end
 	end
 
+	-- 베기형 키트의 호형 네온 리본: 시전자 정면을 가르는 호(수명 Config.Fx.SwingLife)
+	function self.ribbon(origin, direction, color, flip, big)
+		local segments = 7
+		local radius = big and 6.2 or 5
+		local sweep = math.rad(big and 150 or 120)
+		local facing = Vector3.new(direction.X, 0, direction.Z)
+		facing = facing.Magnitude > 0.01 and facing.Unit or Vector3.new(0, 0, 1)
+		local height = origin + Vector3.new(0, 0.6, 0)
+		for i = 1, segments do
+			local frac = (i - 1) / (segments - 1)
+			local angle = (frac - 0.5) * sweep * (flip and -1 or 1)
+			local dir = CFrame.Angles(0, angle, 0) * facing
+			local at = height + dir * radius
+			local tangent = CFrame.Angles(0, math.rad(90), 0) * dir
+			local reveal = frac * 0.45
+			spawn("spark", {
+				Material = Enum.Material.Neon,
+				Color = color,
+				Transparency = 1,
+				Size = Vector3.new(0.35, 0.35, 2.6),
+				CFrame = CFrame.new(at, at + tangent),
+			}, Config.Fx.SwingLife, function(part, t)
+				if t < reveal then
+					part.Transparency = 1
+					return
+				end
+				local k = (t - reveal) / math.max(0.01, 1 - reveal)
+				part.Transparency = 0.05 + 0.95 * k
+				local s = 0.35 * (1 - k * 0.7)
+				part.Size = Vector3.new(s, s, 2.6)
+			end)
+		end
+	end
+
+	-- 스킬 선딜 차징 오라: 바깥에서 안으로 조여드는 링 + 불꽃
+	function self.charge(pos, color, windup)
+		local life = math.max(0.12, windup or 0.2)
+		spawn("spark", {
+			Shape = Enum.PartType.Cylinder,
+			Material = Enum.Material.Neon,
+			Color = color,
+			Transparency = 0.3,
+			Size = Vector3.new(0.25, 7, 7),
+			CFrame = CFrame.new(pos - Vector3.new(0, 2.6, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		}, life, function(part, t)
+			local d = 7 * (1 - t) + 1
+			part.Size = Vector3.new(0.25, d, d)
+			part.Transparency = 0.3 + 0.5 * t
+		end)
+		self.sparks(pos, color, 3)
+	end
+
 	-- 매 프레임 ----------------------------------------------------------------
 	function self.step(dt)
 		clock = clock + dt
@@ -379,7 +431,7 @@ function Fx.new(refs)
 			return 0
 		end
 		local dist = (camera.CFrame.Position - position).Magnitude
-		return math.clamp(1 - dist / 80, 0, 1) * 0.6
+		return math.clamp(1 - dist / Config.Fx.SpectatorRange, 0, 1) * 0.6
 	end
 	self.relevance = relevance
 
@@ -421,6 +473,20 @@ function Fx.new(refs)
 					self.say("-" .. tostring(payload.amount), Hud.COLORS.red, 0.5)
 				end
 			end
+		elseif kind == "swing" then
+			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
+			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
+			local direction = toVec(payload.direction, Vector3.new(0, 0, 1))
+			if kit and kit.swingStyle == "slash" then
+				self.ribbon(position, direction, color, (payload.index or 1) % 2 == 0, payload.finisher)
+			else
+				-- 타격형: 주먹 끝 스파크
+				self.sparks(position + direction * 3, color, payload.finisher and 4 or 2)
+			end
+		elseif kind == "skill_cast" then
+			local kit = payload.kitId and KitTable.get(payload.kitId) or nil
+			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
+			self.charge(position, color, payload.windup)
 		elseif kind == "block" then
 			if payload.victim == localId or payload.attacker == localId then
 				self.say("BLOCKED", Hud.COLORS.cream, 0.5)
@@ -483,7 +549,12 @@ function Fx.new(refs)
 			Hud.playRoll(refs, payload)
 			-- 마지막 슬롯이 멈춘 직후에 결과 문구를 띄운다
 			local settle = Config.Fx.RollFirstStop + (Config.SlotRoll.SlotCount - 1) * Config.Fx.RollStagger + 0.12
+			local token = refs.rollToken
 			task.delay(settle, function()
+				-- 그 사이 새 롤이 시작됐으면 이전 롤의 배너·플래시는 버린다
+				if refs.rollToken ~= token then
+					return
+				end
 				local synergy = payload.synergy or {}
 				if synergy.kind == "triple" then
 					Hud.banner(refs, "x3 JACKPOT!", 1.6, Hud.COLORS.gold)

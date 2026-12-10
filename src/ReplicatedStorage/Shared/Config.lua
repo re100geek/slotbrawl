@@ -91,6 +91,14 @@ Config.Combat = {
 	-- 스펙 표에 없는 구현 기본값: 1~3타 약 넉백, 궁극기 직후 추가 무적 여유
 	LightKnockback = 14,
 	UltInvulnPad = 0.30,
+	-- 퍼펙트 블록 스팸 방지: 가드를 놓은 뒤 다시 올리기까지 서버가 강제하는 대기
+	GuardCooldown = 0.45,
+	GuardWalkMul = 0.6,
+	-- 런치(위로 뜨는 속도): 약타/강타/스킬/궁
+	Launch = { light = 4, heavy = 14, finisher = 12, skill = 12, pull = 24, grab = 28, beam = 24 },
+	-- 돌진 폭파 스킬이 폭발하기까지 이동 시간
+	BlastTravel = 0.30,
+	BlastLift = 4,
 }
 
 -- 코인 ---------------------------------------------------------------
@@ -178,6 +186,10 @@ Config.Bot = {
 	SkillChance = 0.35,
 	UltChance = 0.40,
 	GuardChance = 0.20,
+	GuardHold = 0.4,
+	GuardRange = 9,
+	AttackRangeMul = 0.9,
+	KeepRangeMul = 0.6,
 	Names = { "Brawler_01", "Brawler_02", "Brawler_03", "Brawler_04", "Brawler_05", "Brawler_06", "Brawler_07" },
 }
 
@@ -234,6 +246,12 @@ Config.Fx = {
 	RollFirstStop = 0.45,
 	RollStagger = 0.22,
 	RollPopScale = 1.38,
+	-- 베기 리본(스윙 궤적) 수명, 궁 임팩트 홀드, 파편/스파크 상한, 관전자 감쇠 거리
+	SwingLife = 0.22,
+	ImpactHold = 0.14,
+	DustCap = 24,
+	SparkCap = 48,
+	SpectatorRange = 80,
 }
 
 return Config

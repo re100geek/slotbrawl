@@ -811,6 +811,198 @@ advance(0.1)
 check("E10 Action 라우팅: attack 은 서버 판정으로 적중, 게이지 없는 ult/미정의 동작은 무효",
 	actor2.hp == hpBeforeRemote - 5 and actor1.cutsceneUntil <= Roster.now())
 
+------------------------------------------------------------------ F. 블라인드 리뷰 수정 회귀
+G.SET_LOCAL_PLAYER(P1)
+-- F1: 가드 스팸으로 퍼펙트 창을 유지할 수 없다
+setup("elastic_brawler", 6)
+CombatService.guard(actor2, true)
+local firstStart = actor2.guardStart
+advance(0.4)
+local againOk = CombatService.guard(actor2, true)
+local startKept = actor2.guardStart == firstStart
+CombatService.attack(actor1)
+local spamLoss = 100 - actor2.hp
+check("F1 이미 가드 중 재입력은 guardStart 를 갱신하지 않음 → 0.25초 이후엔 퍼펙트 아님(5 → 1 경감)",
+	againOk == true and startKept and spamLoss == 1 and actor1.stunUntil <= Roster.now(), string.format("loss=%d", spamLoss))
+advance(0.6)
+
+-- F2: 가드를 놓은 직후 재가드는 GuardCooldown 동안 서버가 거부
+setup("elastic_brawler", 6)
+CombatService.guard(actor2, true)
+advance(0.1)
+CombatService.guard(actor2, false)
+local reOk, reReason = CombatService.guard(actor2, true)
+advance(Config.Combat.GuardCooldown + 0.05)
+local laterOk = CombatService.guard(actor2, true)
+check("F2 가드 해제 직후 재가드 거부(cooldown) · GuardCooldown 이후 허용 · Config 값 존재",
+	reOk == false and reReason == "cooldown" and laterOk == true and Config.Combat.GuardCooldown > 0.3)
+advance(0.5)
+
+-- F3: 그랩 컷씬 양방향 해제(시전자 사망 → 피격자 해제)
+setup("elastic_brawler", 8)
+hrpOf(P2).AssemblyLinearVelocity = Vector3.new(60, 0, 0)
+hrpOf(P1).AssemblyLinearVelocity = Vector3.new(-40, 0, 0)
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+local frozen = hrpOf(P2).AssemblyLinearVelocity.Magnitude < 0.01 and hrpOf(P1).AssemblyLinearVelocity.Magnitude < 0.01
+local linked = actor1.cutscenePartner == actor2 and actor2.cutscenePartner == actor1
+advance(0.3)
+local abortCount = fireCount("Cutscene", function(p) return p.abort == true end)
+CombatService.ko(actor1, nil, "test")
+local released = actor2.cutsceneUntil == 0 and actor2.invulnUntil <= Roster.now() and actor2.cutscenePartner == nil
+local abortPayload = lastFire("Cutscene", function(p) return p.abort == true end)
+check("F3 컷씬 진입 시 양쪽 속도 0 고정 + 파트너 양방향 연결",
+	frozen and linked)
+check("F4 시전자 사망: 그랩 피격자 cutsceneUntil/invulnUntil 즉시 해제 + abort(casterId=시전자, victimId=피격자)",
+	released and fireCount("Cutscene", function(p) return p.abort == true end) == abortCount + 1
+		and abortPayload.casterId == actor1.id and abortPayload.victimId == actor2.id)
+advance(3.0)
+
+-- F5: 그랩 피격자 사망 → 시전자 해제 + abort 가 시전자 id 로 발행
+setup("elastic_brawler", 8)
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+advance(0.3)
+CombatService.ko(actor2, nil, "test")
+local casterFreed = actor1.cutsceneUntil == 0 and actor1.invulnUntil <= Roster.now()
+local abort2 = lastFire("Cutscene", function(p) return p.abort == true end)
+check("F5 피격자 사망: 시전자 컷씬/무적 해제 · abort.casterId 는 시전자 id(시전자 클라 카메라 복원)",
+	casterFreed and abort2.casterId == actor1.id and abort2.victimId == actor2.id)
+advance(3.0)
+
+-- F6: 컷씬 중 퇴장 → 상대 해제 + abort
+local P4 = G.ADD_PLAYER("Tester4", 1004)
+advance(0.5)
+local actor4 = Roster.actorForPlayer(P4)
+setup("elastic_brawler", 8)
+resetActor(actor4)
+place(P4, Vector3.new(0, 3, -40), Vector3.new(0, 3, 0))
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+advance(0.2)
+local abortsBeforeLeave = fireCount("Cutscene", function(p) return p.abort == true end)
+G.REMOVE_PLAYER(P1)
+local freedOnLeave = actor2.cutsceneUntil == 0
+check("F6 시전자 컷씬 중 퇴장: 상대 즉시 해제 + abort 발행", freedOnLeave
+	and fireCount("Cutscene", function(p) return p.abort == true end) == abortsBeforeLeave + 1)
+G.REMOVE_PLAYER(P4)
+Config.FFA.MinActors = 0
+BotService.sync(1)
+P1 = G.ADD_PLAYER("Tester1", 1001)
+advance(0.5)
+actor1 = Roster.actorForPlayer(P1)
+G.SET_LOCAL_PLAYER(P1)
+SlotService.nextRollAt = Roster.now() + 1e6
+place(P1, Vector3.new(0, 3, 0), Vector3.new(0, 3, 10))
+
+-- F7: Reset Character (Humanoid.Died) → KO 귀속
+setup("elastic_brawler", 6)
+actor2.lastHitBy = actor1.id
+actor2.lastHitAt = Roster.now()
+actor1.ko, actor1.streak = 0, 0
+local humanoid2 = P2.Character:FindFirstChild("Humanoid")
+humanoid2.Died:Fire()
+check("F7 Humanoid.Died(Reset Character) 서버 훅: 최근 타격자에게 KO·스트릭 귀속, 사망자 streak 0",
+	actor2.alive == false and actor1.ko == 1 and actor1.streak == 1 and actor2.streak == 0
+		and Telemetry.last("ko_event").data.reason == "reset")
+G.RESPAWN_PLAYER(P2)
+advance(0.4)
+check("F8 새 캐릭터(리스폰) 시 lastHitBy 초기화", actor2.lastHitBy == nil and actor2.alive == true)
+advance(1.5)
+
+-- F9: swing / skill_cast 페이로드
+setup("thunder_flash", 6)
+CombatService.attack(actor1)
+local swing = lastFire("Fx", function(p) return p.kind == "swing" end)
+check("F9 swing Fx 에 direction 포함 · 베기형 키트는 swingStyle=slash",
+	swing ~= nil and swing.direction ~= nil and swing.kitId == "thunder_flash"
+		and KitTable.get("thunder_flash").swingStyle == "slash" and KitTable.get("saw_fiend").swingStyle == "slash"
+		and KitTable.get("elastic_brawler").swingStyle == nil)
+advance(1.0)
+setup("nitro_striker", 22)
+CombatService.skill(actor1)
+local cast = lastFire("Fx", function(p) return p.kind == "skill_cast" end)
+check("F10 skill_cast Fx 에 windup · 위치 · 방향 포함", cast ~= nil and cast.windup == 0.28 and cast.position ~= nil and cast.direction ~= nil)
+
+-- F11: 선딜 중 스턴/컷씬이면 예약 스킬 취소
+actor1.stunUntil = Roster.now() + 1.0
+advance(0.6)
+check("F11 선딜(0.28초) 중 스턴 걸리면 스킬 발동 취소(대상 피해 0 · castUntil 해제)",
+	actor2.hp == 100 and actor1.castUntil <= Roster.now())
+advance(1.5)
+
+-- F12: 무적 대상이 선을 가려도 뒤의 적을 맞힘
+local P5 = G.ADD_PLAYER("Tester5", 1005)
+advance(0.5)
+local actor5 = Roster.actorForPlayer(P5)
+setup("elastic_brawler", 14)
+resetActor(actor5)
+place(P5, Vector3.new(0, 3, 6), Vector3.new(0, 3, 0))
+actor5.invulnUntil = Roster.now() + 5
+CombatService.skill(actor1)
+advance(0.4)
+check("F12 무적 대상이 앞을 가려도 firstHitProjectile 이 뒤의 적(14스터드)을 적중 18",
+	100 - actor2.hp == 18 and actor5.hp == 100, string.format("hp=%d", actor2.hp))
+G.REMOVE_PLAYER(P5)
+BotService.sync(2)
+
+-- F13: dash NaN 방어
+setup("elastic_brawler", 6)
+local nan = 0 / 0
+CombatService.dash(actor1, { nan, 0, nan })
+local v = hrpOf(P1).AssemblyLinearVelocity
+check("F13 dash NaN 방향 입력이 NaN 속도로 들어가지 않음", v.X == v.X and v.Z == v.Z and v.Y == v.Y)
+advance(3.0)
+
+-- F14: KO 대기 중 30초 롤 → 예약 후 리스폰 시 적용
+setup("elastic_brawler", 6)
+CombatService.ko(actor2, nil, "test")
+local before = table.concat(actor2.slots, ",")
+SlotService.rng = scripted({ 0.99, 0.0, 0.99, 0.0, 0.99, 0.0 })
+SlotService.globalRoll()
+SlotService.rng = nil
+local reserved = actor2.pendingRoll ~= nil and table.concat(actor2.slots, ",") == before
+advance(Config.FFA.RespawnTime + 0.5)
+check("F14 KO 대기 중 롤: 즉시 적용하지 않고 pendingRoll 예약 → 리스폰 후 반영",
+	reserved and actor2.alive and actor2.pendingRoll == nil and actor2.slots[1] == "infinite_void")
+SlotService.nextRollAt = Roster.now() + 1e6
+
+-- F15: 희귀도 nil 이어도 상태 동기화 루프가 죽지 않음
+actor1.slotRarities = {}
+local okVisual = pcall(function()
+	advance(0.5)
+end)
+check("F15 slotRarities 비어도(nil) FfaService 갱신 루프 예외 없음", okVisual)
+
+-- F16: 톱날 원형 Cylinder, 다른 키트는 직육면체
+setup("saw_fiend", 6)
+advance(0.5)
+local sawProp = P1.Character:FindFirstChild("SB_Prop")
+local sawRound = sawProp ~= nil and sawProp.Shape == Enum.PartType.Cylinder
+setup("elastic_brawler", 6)
+advance(0.5)
+local boxProp = P1.Character:FindFirstChild("SB_Prop")
+check("F16 saw_fiend prop.round → SB_Prop Shape=Cylinder (다른 키트는 Cylinder 아님)",
+	sawRound and (boxProp == nil or boxProp.Shape ~= Enum.PartType.Cylinder))
+
+-- F17: 하드코딩 제거(밸런스 수치는 Config/KitTable 로)
+local function readFile(path)
+	local fh = io.open(path, "rb")
+	if not fh then
+		return ""
+	end
+	local text = fh:read("*a")
+	fh:close()
+	return text
+end
+local botSource = readFile("src/ServerScriptService/Server/BotService.lua")
+local combatSource = readFile("src/ServerScriptService/Server/CombatService.lua")
+check("F17 BotService 의 GuardChance 임의 배율(0.35) 제거 · CombatService 의 travel 0.30/가드 이속 0.6 하드코딩 제거",
+	not string.find(botSource, "0.35", 1, true) and not string.find(combatSource, "local travel = 0.30", 1, true)
+		and not string.find(combatSource, "speed * 0.6", 1, true)
+		and Config.Combat.BlastTravel == 0.30 and Config.Combat.GuardWalkMul == 0.6 and Config.Bot.GuardChance == 0.20
+		and Config.Fx.ImpactHold == 0.14 and Config.Fx.SpectatorRange == 80 and Config.Fx.SparkCap == 48)
+
 print("------------------------------------------------------------")
 print(string.format("SLOTBRAWL V2 Step 1 sim: %d passed, %d failed", passed, failed))
 if failed > 0 then
