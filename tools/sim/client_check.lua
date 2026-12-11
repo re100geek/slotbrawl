@@ -547,36 +547,200 @@ end
 check("U28 펑 연출 종료 후 스케일 1·회전 0으로 안착(찌그러짐 없음)", scaleOk)
 check("U29 펀치 스케일이 1보다 크게 설정됨(손맛)", Config.Fx.RollPopScale > 1.1 and Config.Fx.RollStagger >= 0.15)
 
--- 감속 정지 · 시너지 예고(맥박) · 빛줄기 ---------------------------------------
+-- 감속 정지 · 시너지 예고(맥박) · 빛줄기 · 취소 · 카드 안쪽 레이아웃 ------------------
 GAME.step(1.0)
-local card3 = gui.slotCards[3]
+local card1, card2, card3 = gui.slotCards[1], gui.slotCards[2], gui.slotCards[3]
 local pulsesBefore = card3.teasePulses
 Hud.playRoll(gui, payload)
 GAME.step(first + gap * 2 + 1.0)
 check("U29b 1·2번이 다르면 3번 예고 맥박 없음", card3.teasePulses == pulsesBefore)
 
-local lead = Config.Fx.RollTeaseLead
 local pairPayload = { slots = { "saw_fiend", "saw_fiend", "infinite_void" }, rarities = { "epic", "epic", "mythic" }, synergy = { kind = "pair", kitId = "saw_fiend" } }
+local sched = Hud.rollSchedule(pairPayload.slots)
+local plain = Hud.rollSchedule(payload.slots)
+check("U29a 일정: 2번 정지 < 맥박1 < 맥박2 < 3번 정지 (1·2번 일치)",
+	sched.tease and sched.stops[2] < sched.beats[1] and sched.beats[1] < sched.beats[2] and sched.beats[2] < sched.stops[3],
+	string.format("%.2f %.2f %.2f %.2f", sched.stops[2], sched.beats[1], sched.beats[2], sched.stops[3]))
+check("U29a2 일치하지 않으면 기존 정지 간격 유지 · settle 은 3번 정지 뒤",
+	plain.tease == false and math.abs(plain.stops[3] - (first + gap * 2)) < 1e-6 and sched.settle > sched.stops[3]
+		and sched.stops[1] == plain.stops[1] and sched.stops[2] == plain.stops[2])
+
 Hud.playRoll(gui, pairPayload)
-local stop3 = first + gap * 2
-GAME.step(stop3 - lead + 0.01)
-check("U29c 3번 정지 직전 첫 맥박 · 아직 도는 중", card3.teasePulses == pulsesBefore + 1 and card3.spinning == true)
-GAME.step(lead * 0.5)
+GAME.step(sched.beats[1] + 0.01)
+check("U29c 첫 맥박: 2번은 이미 멈춤 · 3번은 도는 중 · 시너지 배지는 아직 숨김(스포일 방지)",
+	card3.teasePulses == pulsesBefore + 1 and card2.spinning == false and card3.spinning == true
+		and card1.synergyPill.Visible == false and card2.synergyPill.Visible == false)
+GAME.step(sched.beats[2] - sched.beats[1])
 check("U29d 두 번째 맥박 · 3번은 정지 전", card3.teasePulses == pulsesBefore + 2 and card3.spinning == true)
-GAME.step(lead * 0.5 + 0.02)
-check("U29e 3번 정지: 확정 글자가 위에서 내려오며 감속(고스트 글자가 아래로 빠짐)",
+GAME.step(sched.stops[3] - sched.beats[2] + 0.02)
+check("U29e 3번 정지: 확정 글자가 감속하며 내려옴 · 이 순간 1·2번 x2 배지가 켜짐 · 키캡 유지",
 	card3.spinning == false and card3.nameGhost.Visible == true
-		and card3.name.Text == KitTable.get("infinite_void").short and card3.oddsTag.Visible == true)
+		and card3.name.Text == KitTable.get("infinite_void").short and card3.oddsTag.Visible == true
+		and card1.synergy.Text == "x2" and card2.synergy.Text == "x2" and card1.synergyPill.Visible == true
+		and card1.keycap.Visible == (gui.keycapsOn ~= false))
 GAME.step(Config.Fx.RollDecelTime + 0.5)
 check("U29f 감속 종료 후 글자 y=0 · 고스트 숨김", card3.name.Position.Y.Offset == 0 and card3.nameGhost.Visible == false)
 GAME.step(1.0)
 
+-- 릴 세로 스크롤: 위→아래로 흐르고 글자가 바뀐다
+Hud.playRoll(gui, payload)
+local scrollOk, wraps, lastY, seen, nSeen = true, 0, 0, {}, 0
+for _ = 1, 30 do
+	Hud.step(gui, 0.03)
+	local y = card1.name.Position.Y.Offset
+	local gy = card1.nameGhost.Position.Y.Offset
+	if y < 0 or y >= card1.reelH or math.abs(gy - (y - card1.reelH)) > 0.01 or card1.nameGhost.Visible ~= true then
+		scrollOk = false
+	end
+	if y < lastY then
+		wraps = wraps + 1
+	elseif y == lastY then
+		scrollOk = false
+	end
+	lastY = y
+	if not seen[card1.name.Text] then
+		seen[card1.name.Text] = true
+		nSeen = nSeen + 1
+	end
+end
+check("U29s 릴 스크롤: y 가 아래로 증가 · 한 칸마다 래핑 · 고스트는 한 칸 위 · 글자가 여러 번 바뀜",
+	scrollOk and wraps >= 5 and nSeen >= 3, string.format("wraps=%d seen=%d", wraps, nSeen))
+Hud.cancelRoll(gui)
+
+-- 중도 재롤: 이전 롤의 예약 맥박·정지가 새 롤을 건드리지 않는다
+Hud.playRoll(gui, pairPayload)
+GAME.step(sched.beats[1] + 0.01)
+local pulsesMid = card3.teasePulses
+Hud.playRoll(gui, payload)
+GAME.step(sched.stops[3] + 1.0)
+GAME.step(1.0) -- 목 시계는 한 번에 점프: 정지 콜백이 예약한 팝/감속 후속 콜백을 마저 돌린다
+local cleanBorder = true
+for _, c in ipairs(gui.slotCards) do
+	if c.flashing or c.spinning or math.abs(c.scale.Scale - 1) > 0.001 or c.nameGhost.Visible then
+		cleanBorder = string.format("slot%d flashing=%s spinning=%s scale=%.3f ghost=%s", c.index, tostring(c.flashing), tostring(c.spinning), c.scale.Scale, tostring(c.nameGhost.Visible))
+	end
+end
+check("U29j 중도 재롤: 남은 맥박 무효 · 새 롤 정상 종료 · 테두리/스케일/고스트 정리",
+	card3.teasePulses == pulsesMid and cleanBorder == true and card3.kitId == "infinite_void",
+	tostring(card3.teasePulses) .. "/" .. pulsesMid .. " " .. tostring(cleanBorder) .. " " .. tostring(card3.kitId))
+
+-- KO/사망/리스폰: cancelRoll 이 트윈·빛줄기·잔상·스핀을 모두 끊는다
+Hud.playRoll(gui, pairPayload)
+GAME.step(sched.stops[1] + 0.01) -- 1번 정지: 링/별/펑 트윈 진행 중
+Hud.slotBeam(gui, card3, KitTable.rarityColor("mythic"), "mythic")
+local pulsesCut = card3.teasePulses
+local kitCut = card3.kitId
+Hud.cancelRoll(gui)
+local function strays()
+	for _, child in ipairs(gui.slotBar:GetChildren()) do
+		if child.Name == "RollBurst" or child.Name == "RollStar" or child.Name == "RollBeam" or child.Name == "RollBeamCore" then
+			return child.Name
+		end
+	end
+	return nil
+end
+local cancelOk = true
+for _, c in ipairs(gui.slotCards) do
+	if c.spinning or c.flashing or c.scale.Scale ~= 1 or c.button.Rotation ~= 0 or c.flash.BackgroundTransparency ~= 1
+		or c.nameGhost.Visible or #c.tweens ~= 0 then
+		cancelOk = false
+	end
+end
+check("U29k cancelRoll: 스핀·번쩍임·스케일·회전·플래시·고스트·트윈 목록 복원", cancelOk)
+check("U29l cancelRoll: 링/별/빛줄기 즉시 제거 · activeBeams 비움", strays() == nil and #gui.activeBeams == 0, tostring(strays()))
+GAME.step(sched.stops[3] + 1.0)
+check("U29m cancelRoll 뒤 예약 콜백(정지·맥박)은 무효", card3.teasePulses == pulsesCut and card3.kitId == kitCut
+	and card3.spinning == false and card1.spinning == false)
+
+-- 번쩍임 도중 활성 슬롯이 바뀌어도 테두리를 덮어쓰지 않고, 끝난 뒤 새 상태로 맞춘다
+Hud.playRoll(gui, payload)
+GAME.step(sched.stops[1] + 0.01)
+local prevActive = state.me.activeSlot
+state.me.activeSlot = (card1.active and 2) or 1
+Hud.update(gui, state)
+local midFlash = card1.flashing
+GAME.step(1.0)
+local wantThick = card1.active and 2 or 1
+check("U29n 번쩍임 중 활성 변경: flashing 동안 보류 → 종료 후 새 상태 테두리", midFlash == true and card1.flashing == false
+	and card1.frameStroke.Thickness == wantThick)
+state.me.activeSlot = prevActive
+Hud.update(gui, state)
+
+-- 빛줄기: Mythic 은 본체+코어, 0.4초 뒤 정리 · Rare 이하는 즉시 생성 안 됨
 Hud.slotBeam(gui, card3, KitTable.rarityColor("mythic"), "mythic")
 local beam = gui.slotBar:FindFirstChild("RollBeam")
-check("U29g Mythic 빛줄기: 슬롯 바 안에 생성 · 슬롯 높이 2.1배 이내", beam ~= nil and beam.Size.Y.Offset <= card3.button.Size.Y.Offset * 2.1 + 0.5)
-Hud.slotBeam(gui, card3, KitTable.rarityColor("rare"), "rare")
+check("U29g Mythic 빛줄기: 본체+코어 생성 · 슬롯 높이 2.1배 이내",
+	beam ~= nil and gui.slotBar:FindFirstChild("RollBeamCore") ~= nil and beam.Size.Y.Offset <= card3.button.Size.Y.Offset * 2.1 + 0.5)
 GAME.step(Config.Fx.RollBeamTime + 0.2)
-check("U29h 빛줄기는 0.4초 뒤 정리 · Rare 이하는 생성 안 됨", gui.slotBar:FindFirstChild("RollBeam") == nil and Config.Fx.RollBeamTime <= 0.45)
+check("U29h 빛줄기 0.4초 뒤 본체·코어 모두 정리 · Rare 는 즉시 nil",
+	(function()
+		local cleaned = gui.slotBar:FindFirstChild("RollBeam") == nil and gui.slotBar:FindFirstChild("RollBeamCore") == nil and #gui.activeBeams == 0
+		Hud.slotBeam(gui, card3, KitTable.rarityColor("rare"), "rare")
+		return cleaned and gui.slotBar:FindFirstChild("RollBeam") == nil and gui.slotBar:FindFirstChild("RollBeamCore") == nil
+	end)() and Config.Fx.RollBeamTime <= 0.45)
+
+-- 카드 안쪽 요소: 시너지 3개 켠 채로 모든 해상도로 리사이즈
+local function relBox(inst, pw, ph)
+	local w = inst.Size.X.Scale * pw + inst.Size.X.Offset
+	local h = inst.Size.Y.Scale * ph + inst.Size.Y.Offset
+	local x = inst.Position.X.Scale * pw + inst.Position.X.Offset - ((inst.AnchorPoint and inst.AnchorPoint.X) or 0) * w
+	local y = inst.Position.Y.Scale * ph + inst.Position.Y.Offset - ((inst.AnchorPoint and inst.AnchorPoint.Y) or 0) * h
+	return { x = x, y = y, w = w, h = h, r = x + w, b = y + h }
+end
+Hud.playRoll(gui, { slots = { "elastic_brawler", "elastic_brawler", "elastic_brawler" }, rarities = { "common", "common", "common" }, synergy = { kind = "triple", kitId = "elastic_brawler" } })
+GAME.step(3.0)
+local innerOk, innerDetail = true, ""
+local innerCount = 0
+for _, vp in ipairs(viewports) do
+	G.GUI_INSET = vp.inset
+	G.SET_VIEWPORT(vp.w, vp.h)
+	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), vp.touch)
+	for i, card in ipairs(gui.slotCards) do
+		innerCount = innerCount + 1
+		local cw, ch = card.button.Size.X.Offset, card.button.Size.Y.Offset
+		local function fail(why)
+			if innerOk then
+				innerDetail = string.format("%s slot%d %s (cw=%d ch=%d)", vp.name, i, why, cw, ch)
+			end
+			innerOk = false
+		end
+		local reel, rar = relBox(card.reel, cw, ch), relBox(card.rarity, cw, ch)
+		local tag, pill = relBox(card.oddsTag, cw, ch), relBox(card.synergyPill, cw, ch)
+		local top, key = relBox(card.activeTop, cw, ch), relBox(card.keycap, cw, ch)
+		if reel.b > rar.y + 0.01 then
+			fail("reel 이 rarity 와 세로 겹침")
+		end
+		for name, b in pairs({ reel = reel, rarity = rar, oddsTag = tag, synPill = pill, activeTop = top }) do
+			if b.x < -0.01 or b.r > cw + 0.01 then
+				fail(name .. " 가로 경계 초과")
+			end
+		end
+		if card.synergyPill.Visible and tag.r > pill.x + 0.01 then
+			fail("oddsTag 가 synPill 침범")
+		end
+		if card.keycap.Visible and key.r > reel.x + 0.01 then
+			fail("keycap 이 reel 침범")
+		end
+		if card.cardW ~= cw or card.cardH ~= ch then
+			fail("card.cardW/cardH 미동기")
+		end
+		local arm = math.max(8, math.min(15, math.floor(ch * 0.26)))
+		for _, part in ipairs(card.brackets) do
+			if math.max(part.Size.X.Offset, part.Size.Y.Offset) ~= arm then
+				fail("브라켓 팔 길이 미동기")
+				break
+			end
+		end
+		if card.synergyPill.Visible ~= true then
+			fail("시너지 태그가 리사이즈 중 꺼짐")
+		end
+	end
+end
+check("U29i 해상도 sweep: reel/rarity 세로 겹침 0 · 태그/배지/키캡 침범 0 · 경계 초과 0 · cardW/브라켓 동기",
+	innerOk and innerCount >= 3 * 10, innerDetail .. " n=" .. innerCount)
+G.GUI_INSET = baseInset
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
 
 Hud.playRoll(gui, payload)
 GAME.step(first + 0.01)
@@ -649,6 +813,15 @@ if fxInst then
 		fxInst.announce({ kind = "slot_roll", slots = { "infinite_void", "saw_fiend", "nitro_striker" }, rarities = { "mythic", "epic", "uncommon" }, synergy = { kind = "none" }, mythic = true })
 	end)
 	check("U34d perfect/hit(ult)/swing/slot_roll 이벤트 처리 예외 없음", okEvents)
+	local function sfxFor(slots, syn)
+		local before = fxInst.stats.sfx
+		fxInst.announce({ kind = "slot_roll", slots = slots, rarities = { "common", "common", "common" }, synergy = syn })
+		GAME.step(3.0)
+		return fxInst.stats.sfx - before
+	end
+	local sfxPlain = sfxFor({ "thunder_flash", "saw_fiend", "infinite_void" }, { kind = "none" })
+	local sfxPair = sfxFor({ "saw_fiend", "saw_fiend", "infinite_void" }, { kind = "pair", kitId = "saw_fiend" })
+	check("U34e 1·2번 페어: 맥박음 2개 추가 · 일치하지 않으면 없음", sfxPair == sfxPlain + 2 and sfxPlain >= 4, sfxPlain .. " / " .. sfxPair)
 end
 
 -- 입력 연결: HUD 가 넘기는 묶음 refs 가 실제 버튼으로 풀려 눌림을 잡는지(실기기 회귀 방지)

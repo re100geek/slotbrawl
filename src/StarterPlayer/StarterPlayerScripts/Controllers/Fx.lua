@@ -1340,12 +1340,14 @@ function Fx.new(refs)
 		if kind == "slot_roll" then
 			Hud.playRoll(refs, payload)
 			-- 마지막 슬롯이 멈춘 직후에 결과 문구를 띄운다
-			local settle = Config.Fx.RollFirstStop + (Config.SlotRoll.SlotCount - 1) * Config.Fx.RollStagger + 0.12
+			-- Hud 와 같은 일정표(1·2번 일치 시 3번 정지가 늦어진다)
+			local sched = Hud.rollSchedule(payload.slots)
+			local settle = sched.settle
 			local token = refs.rollToken
 			-- 효과음: 회전 틱 → 슬롯이 하나씩 멈출 때마다 음이 올라가는 정지음 → 당첨 차임
 			self.sfx("slotSpin", nil, 1)
 			for i = 1, Config.SlotRoll.SlotCount do
-				task.delay(Config.Fx.RollFirstStop + (i - 1) * Config.Fx.RollStagger, function()
+				task.delay(sched.stops[i], function()
 					if refs.rollToken == token then
 						self.sfx("slotStop", nil, 1, 0.9 + 0.12 * i)
 						-- Epic/Mythic 가 멈춘 슬롯 주변에만 짧은 빛줄기
@@ -1357,17 +1359,13 @@ function Fx.new(refs)
 					end
 				end)
 			end
-			-- 1·2번이 같은 작품이면 3번이 멈추기 직전 낮은 맥박음 두 번(Hud 가 테두리를 번쩍인다)
-			if payload.slots and payload.slots[1] ~= nil and payload.slots[1] == payload.slots[2] then
-				local lead = Config.Fx.RollTeaseLead
-				local last = Config.Fx.RollFirstStop + (Config.SlotRoll.SlotCount - 1) * Config.Fx.RollStagger
-				for beat = 0, 1 do
-					task.delay(math.max(0, last - lead) + beat * lead * 0.5, function()
-						if refs.rollToken == token then
-							self.sfx("slotSpin", nil, 0.6, 0.7 + 0.25 * beat)
-						end
-					end)
-				end
+			-- 1·2번이 같은 작품이면 맥박 두 번(Hud 가 테두리를 번쩍인다)에 맞춰 낮은 맥박음
+			for beat, at in ipairs(sched.beats) do
+				task.delay(at, function()
+					if refs.rollToken == token then
+						self.sfx("slotSpin", nil, 0.6, 0.7 + 0.25 * (beat - 1))
+					end
+				end)
 			end
 			task.delay(settle, function()
 				-- 그 사이 새 롤이 시작됐으면 이전 롤의 배너·플래시는 버린다

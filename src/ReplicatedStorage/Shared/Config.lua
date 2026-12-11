@@ -278,7 +278,10 @@ Config.Fx = {
 	-- Epic·Mythic 빛줄기 수명(전투 시야를 가리지 않게 슬롯 바 주변에만)
 	RollScrollSpeed = 16,
 	RollDecelTime = 0.3,
+	-- 예고 맥박: 2번 정지 후 RollTeaseDelay 뒤 첫 맥박, RollTeaseLead/2 간격 두 번, 마지막 맥박 후 RollTeaseLead/2 뒤 3번 정지.
+	-- 1·2번이 같을 때만 3번 정지가 그만큼 늦어진다(Hud.rollSchedule 이 Hud·Fx 공용 계산).
 	RollTeaseLead = 0.34,
+	RollTeaseDelay = 0.08,
 	RollBeamTime = 0.4,
 	-- 베기 리본(스윙 궤적) 수명, 궁 임팩트 홀드, 파편/스파크 상한, 관전자 감쇠 거리
 	SwingLife = 0.22,

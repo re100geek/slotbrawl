@@ -54,6 +54,7 @@ fxRemote.OnClientEvent:Connect(function(payload)
 	-- KO 는 Humanoid 를 죽이지 않으므로 Died 가 오지 않는다: 내가 KO 되면 여기서 카메라를 돌려준다
 	if payload and payload.kind == "ko" and payload.victim == ("P:" .. tostring(player.UserId)) then
 		cutscene.abort()
+		Hud.cancelRoll(refs) -- 롤 연출 중 KO: 트윈·빛줄기·잔상 정리
 	end
 end)
 
@@ -101,6 +102,7 @@ local function watchCharacter(character)
 	if humanoid then
 		humanoid.Died:Connect(function()
 			cutscene.abort()
+			Hud.cancelRoll(refs)
 		end)
 	end
 	task.spawn(hideOwnTag, character)
@@ -108,6 +110,7 @@ end
 
 player.CharacterAdded:Connect(function(character)
 	cutscene.abort()
+	Hud.cancelRoll(refs)
 	task.wait(0.2)
 	setupCamera()
 	watchCharacter(character)
