@@ -1338,6 +1338,9 @@ function Fx.new(refs)
 		end
 		local kind = payload.kind
 		if kind == "slot_roll" then
+			if not payload.slots then
+				return -- 슬롯 목록이 없는 알림은 무시(Hud.rollSchedule 등이 nil 을 받지 않게)
+			end
 			Hud.playRoll(refs, payload)
 			-- 마지막 슬롯이 멈춘 직후에 결과 문구를 띄운다
 			-- Hud 와 같은 일정표(1·2번 일치 시 3번 정지가 늦어진다)

@@ -742,6 +742,119 @@ G.GUI_INSET = baseInset
 G.SET_VIEWPORT(390, 844)
 Hud.applyLayout(gui, Vector2.new(390, 844), true)
 
+-- 스포일 방지: 롤이 도는 동안 Hud.update 가 시너지 배지를 켜지 않는다 ------------------
+Hud.cancelRoll(gui)
+local savedSlots, savedSyn = state.me.slots, state.me.synergy
+Hud.playRoll(gui, pairPayload)
+GAME.step(sched.stops[1] + 0.01) -- 1번만 멈춤(2·3번은 도는 중)
+state.me.slots = { "saw_fiend", "saw_fiend", "infinite_void" }
+state.me.synergy = { kind = "pair", kitId = "saw_fiend" }
+Hud.update(gui, state)
+local early = card1.synergyPill.Visible or card2.synergyPill.Visible or card3.synergyPill.Visible
+GAME.step(sched.beats[1] - sched.stops[1] + 0.01) -- 2번 정지 후 맥박 구간: 3번만 도는 중
+Hud.update(gui, state)
+local mid = card1.synergyPill.Visible or card2.synergyPill.Visible or card3.synergyPill.Visible
+check("U35a stops[1] < t < stops[3] 동안 Hud.update 가 와도 시너지 배지 숨김 유지", early == false and mid == false and card3.spinning == true)
+GAME.step(sched.stops[3] + 1.0)
+GAME.step(1.0)
+check("U35b 마지막 슬롯이 멈춘 뒤에는 x2 배지가 켜지고 update 로도 유지", card1.synergyPill.Visible and card2.synergyPill.Visible
+	and not card3.synergyPill.Visible and (function()
+		Hud.update(gui, state)
+		return card1.synergy.Text == "x2" and card2.synergy.Text == "x2" and card3.synergyPill.Visible == false
+	end)())
+state.me.slots, state.me.synergy = savedSlots, savedSyn
+Hud.update(gui, state)
+local screenGui = gui.slotBar
+while screenGui and screenGui.ClassName ~= "ScreenGui" do
+	screenGui = screenGui.Parent
+end
+check("U35c ScreenGui ZIndexBehavior = Sibling 명시", screenGui ~= nil and screenGui.ZIndexBehavior == Enum.ZIndexBehavior.Sibling)
+
+-- 금빛 그라데이션: 3번 슬롯 번쩍임 중에는 꺼지고 끝나면 복원
+Hud.cancelRoll(gui)
+local grads = card3.goldGradients
+local gradOk = #grads >= 12 and #card1.goldGradients == 0
+Hud.playRoll(gui, payload)
+GAME.step(sched.stops[1] + 0.01)
+GAME.step(plain.stops[3] - plain.stops[1]) -- 3번 정지 → borderFlash 시작
+local offDuring = card3.flashing == true
+for _, g in ipairs(grads) do
+	if g.Enabled ~= false then
+		offDuring = false
+	end
+end
+GAME.step(1.0)
+GAME.step(1.0)
+local onAfter = card3.flashing == false
+for _, g in ipairs(grads) do
+	if g.Enabled == false then
+		onAfter = false
+	end
+end
+check("U35d 3번 금빛 그라데이션: 번쩍임 중 Enabled=false · 종료 후 복원 · 1번엔 없음", gradOk and offDuring and onAfter,
+	string.format("n=%d off=%s on=%s", #grads, tostring(offDuring), tostring(onAfter)))
+
+-- 빛줄기: Epic 은 본체만, 상한 6 FIFO, Fx.announce 로도 생성
+Hud.cancelRoll(gui)
+Hud.slotBeam(gui, card2, KitTable.rarityColor("epic"), "epic")
+check("U36a Epic 빛줄기: 본체만(코어 없음)", gui.slotBar:FindFirstChild("RollBeam") ~= nil and gui.slotBar:FindFirstChild("RollBeamCore") == nil
+	and #gui.activeBeams == 1)
+Hud.cancelRoll(gui)
+Hud.slotBeam(gui, card1, KitTable.rarityColor("mythic"), "mythic")
+local oldest = gui.activeBeams[1].beam
+for _ = 1, 4 do
+	Hud.slotBeam(gui, card1, KitTable.rarityColor("mythic"), "mythic")
+end
+local stillThere = false
+for _, e in ipairs(gui.activeBeams) do
+	if e.beam == oldest then
+		stillThere = true
+	end
+end
+check("U36b activeBeams 상한 6: 가장 오래된 것부터 정리(FIFO)", #gui.activeBeams == 6 and not stillThere
+	and gui.activeBeams[#gui.activeBeams].beam.Name == "RollBeamCore", "n=" .. #gui.activeBeams)
+Hud.cancelRoll(gui)
+if fxInst then
+	local tokenBefore = gui.rollToken
+	local okNoSlots = pcall(fxInst.announce, { kind = "slot_roll" })
+	check("U36c Fx.announce(slot_roll) slots 없음: 예외 없이 무시(롤 시작 안 함)", okNoSlots and gui.rollToken == tokenBefore)
+	local epicPayload = { kind = "slot_roll", slots = { "thunder_flash", "saw_fiend", "infinite_void" }, rarities = { "common", "epic", "common" }, synergy = { kind = "none" } }
+	fxInst.announce(epicPayload)
+	local s = Hud.rollSchedule(epicPayload.slots)
+	GAME.step(s.stops[2] + 0.01)
+	check("U36d Fx.announce(slot_roll): Epic 슬롯이 멈출 때 빛줄기 생성", gui.slotBar:FindFirstChild("RollBeam") ~= nil)
+	GAME.step(3.0)
+	GAME.step(1.0)
+	Hud.cancelRoll(gui)
+end
+
+-- 긴 키캡 리바인드: keycap · reel · cdText 가 서로 침범하지 않는다(PC 해상도)
+local longOk, longDetail, longCount = true, "", 0
+for _, vp in ipairs(viewports) do
+	if not vp.touch then
+		G.GUI_INSET = vp.inset
+		G.SET_VIEWPORT(vp.w, vp.h)
+		Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), false)
+		Hud.setKeycaps(gui, { slot1 = "Right Shift", slot2 = "RightControl", slot3 = "Backspace" })
+		for i, card in ipairs(gui.slotCards) do
+			longCount = longCount + 1
+			local cw, ch = card.button.Size.X.Offset, card.button.Size.Y.Offset
+			local key, reel, cdt = relBox(card.keycap, cw, ch), relBox(card.reel, cw, ch), relBox(card.cdText, cw, ch)
+			if not (card.keycap.Visible and key.r <= reel.x + 0.01 and reel.r <= cdt.x + 0.01 and reel.w >= 20 - 0.01) then
+				if longOk then
+					longDetail = string.format("%s slot%d key.r=%.0f reel=%.0f..%.0f cd.x=%.0f", vp.name, i, key.r, reel.x, reel.r, cdt.x)
+				end
+				longOk = false
+			end
+		end
+	end
+end
+Hud.setKeycaps(gui, { slot1 = "1", slot2 = "2", slot3 = "3" })
+check("U37 긴 키캡 리바인드: keycap ≤ reel.x · reel.right ≤ cdText.x (PC 해상도 전부)", longOk and longCount >= 6, longDetail .. " n=" .. longCount)
+G.GUI_INSET = baseInset
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
+
 Hud.playRoll(gui, payload)
 GAME.step(first + 0.01)
 Hud.playRoll(gui, { slots = { "elastic_brawler", "elastic_brawler", "elastic_brawler" }, rarities = { "common", "common", "common" }, synergy = { kind = "triple", kitId = "elastic_brawler" } })

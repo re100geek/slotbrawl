@@ -562,6 +562,7 @@ local REEL_H = 18
 
 -- 금빛 그라데이션(3번 슬롯). 성공하면 true: 대상 색은 흰색 바탕으로 둬야 이중 승산이 안 된다
 local function goldGradient(parent, rotation)
+	local grad
 	local ok = pcall(function()
 		local g = Instance.new("UIGradient")
 		g.Rotation = rotation
@@ -571,8 +572,9 @@ local function goldGradient(parent, rotation)
 			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 222, 84)),
 		})
 		g.Parent = parent
+		grad = g
 	end)
-	return ok
+	return ok and grad or nil
 end
 
 local BRACKET_TH = 2
@@ -592,6 +594,13 @@ function Hud.layoutCard(card, cardW, cardH, keycaps)
 		end
 	end
 	card.activeTop.Size = UDim2.new(1, -(arm * 2 + 6), 0, 2)
+
+	-- 긴 키 이름(최대 58px)이 릴·쿨다운 숫자를 밀어내지 않게 키캡 폭에 상한을 둔다
+	if keycaps and card.keycap then
+		local label = card.keycap:FindFirstChild("KeyText")
+		local want = clamp(10 + 7 * #(label and label.Text or ""), 28, 58)
+		card.keycap.Size = UDim2.fromOffset(math.min(want, math.max(28, cardW - 69)), 16)
+	end
 
 	local rarityTop = cardH - 18
 	local reelH = math.min(clamp(math.floor(cardH * 0.34), 14, 18), rarityTop - 6)
@@ -652,7 +661,15 @@ local function buildSlotCard(bar, index, M)
 	frameStroke.Transparency = 0.72
 	local strokeBase = frameColor
 	local goldOk = false
-	if gold and goldGradient(frameStroke, 90) then
+	local goldGradients = {} -- 번쩍임 중 잠깐 끌 금빛 그라데이션(색 승산으로 탁해지는 것 방지)
+	local function addGold(parent, rotation)
+		local g = goldGradient(parent, rotation)
+		if g then
+			goldGradients[#goldGradients + 1] = g
+		end
+		return g
+	end
+	if gold and addGold(frameStroke, 90) then
 		goldOk = true
 		strokeBase = Color3.new(1, 1, 1)
 		frameStroke.Color = strokeBase
@@ -671,7 +688,7 @@ local function buildSlotCard(bar, index, M)
 			BackgroundColor3 = partBase,
 		})
 		if goldOk then
-			goldGradient(part, 90)
+			addGold(part, 90)
 		end
 		brackets[#brackets + 1] = part
 		bracketHoriz[part] = horizontal
@@ -695,7 +712,7 @@ local function buildSlotCard(bar, index, M)
 		BackgroundTransparency = 0.55,
 	})
 	if goldOk then
-		goldGradient(bottomLine, 0)
+		addGold(bottomLine, 0)
 	end
 
 	-- 활성 슬롯: 윗변 가운데 라인(브라켓 사이)
@@ -708,7 +725,7 @@ local function buildSlotCard(bar, index, M)
 		Visible = false,
 	})
 	if goldOk then
-		goldGradient(activeTop, 0)
+		addGold(activeTop, 0)
 	end
 
 	local keyPill = keycap(button, tostring(index), false)
@@ -771,7 +788,7 @@ local function buildSlotCard(bar, index, M)
 	corner(oddsTag, 2)
 	local tagStroke = stroke(oddsTag, 1, frameColor)
 	tagStroke.Transparency = 0.35
-	if gold and goldGradient(tagStroke, 90) then
+	if gold and addGold(tagStroke, 90) then
 		tagStroke.Color = Color3.new(1, 1, 1)
 	end
 	local odds = textLabel(oddsTag, {
@@ -850,6 +867,7 @@ local function buildSlotCard(bar, index, M)
 		partBase = partBase,
 		brackets = brackets,
 		bracketHoriz = bracketHoriz,
+		goldGradients = goldGradients,
 		bottomLine = bottomLine,
 		activeTop = activeTop,
 		keycap = keyPill,
@@ -1068,6 +1086,8 @@ function Hud.build(parentGui)
 	gui.IgnoreGuiInset = false
 	gui.ResetOnSpawn = false
 	gui.DisplayOrder = 5
+	-- 형제끼리만 ZIndex 를 비교한다: 슬롯 태그/빛줄기(자식 ZIndex 3~20)가 설정 패널 위로 비치지 않게
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = parentGui
 
 	local root = Instance.new("Frame")
@@ -1605,6 +1625,15 @@ function Hud.update(refs, state)
 	-- 슬롯 카드
 	local synergy = me.synergy or {}
 	refs.lastMe = me
+	-- 한 장이라도 돌고 있으면 시너지 배지는 건드리지 않는다: 먼저 멈춘 카드에 서버 상태의 x2/x3 가 미리 뜨면 스포일.
+	-- 배지는 마지막 슬롯이 멈출 때 playRoll 이 켠다.
+	local anySpinning = false
+	for _, card in ipairs(refs.slotCards) do
+		if card.spinning then
+			anySpinning = true
+			break
+		end
+	end
 	for i, card in ipairs(refs.slotCards) do
 		local kitId = me.slots and me.slots[i] or nil
 		if not card.spinning then
@@ -1614,7 +1643,9 @@ function Hud.update(refs, state)
 			if synergy.kind and kitId and kitId == synergy.kitId then
 				mark = synergy.kind == "triple" and "x3" or "x2"
 			end
-			setSynergy(card, mark)
+			if not anySpinning then
+				setSynergy(card, mark)
+			end
 			card.keycap.Visible = refs.keycapsOn ~= false
 		end
 		setCardActive(card, i == me.activeSlot)
@@ -1783,12 +1814,19 @@ end
 
 -- 테두리 번쩍: 브라켓·하단 라인·헤어라인이 color 로 튀었다가 평상시 색으로 돌아온다(맥박/당첨 공용)
 -- 도는 동안 card.flashing 이라 setCardActive 가 같은 속성을 덮어쓰지 않는다. 끝나면 현재 상태로 다시 맞춘다.
+local function setGoldGradients(card, on)
+	for _, g in ipairs(card.goldGradients) do
+		g.Enabled = on
+	end
+end
+
 local function borderFlash(card, color, peak, dur)
 	local thick, strokeAlpha, partAlpha, lineAlpha = restState(card)
 	local info = TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	card.borderId = card.borderId + 1
 	local id = card.borderId
 	card.flashing = true
+	setGoldGradients(card, false) -- 금빛 그라데이션 × 번쩍임 색이 곱해져 탁해지는 것을 막는다
 	card.frameStroke.Color = color
 	card.frameStroke.Thickness = peak
 	card.frameStroke.Transparency = 0
@@ -1808,6 +1846,7 @@ local function borderFlash(card, color, peak, dur)
 	task.delay(dur + 0.03, function()
 		if card.borderId == id then
 			card.flashing = false
+			setGoldGradients(card, true)
 			applyRestBorder(card)
 		end
 	end)
@@ -1972,6 +2011,7 @@ function Hud.cancelRoll(refs)
 		card.nameGhost.Position = UDim2.fromOffset(0, -card.reelH)
 		card.borderId = card.borderId + 1
 		card.flashing = false
+		setGoldGradients(card, true)
 		setCardActive(card, card.active, true)
 		if me then
 			-- 마지막 서버 상태의 슬롯으로 글자·태그를 되돌린다
