@@ -875,6 +875,25 @@ check("E6 컷씬 도중 시전자 사망: Cutscene abort 발행 · 예약 임팩
 		and actor2.hp == hpBeforeAbort and actor1.pendingUlt == nil)
 advance(3.0)
 
+-- E6b: 그랩 컷씬 중 피격자 사망 → releaseCutscene 이 시전자 pendingUlt 를 비워 예약된 각성이 뒤늦게 켜지지 않는다
+setup("elastic_brawler", 8)
+resetActor(actor2)
+actor1.ultGauge = 100
+CombatService.ult(actor1)
+local victimAbortsBefore = fireCount("Cutscene", function(p) return p.abort == true and p.casterId == actor1.id end)
+local awakenFxBefore = fireCount("Fx", function(p) return p.kind == "awaken" and p.id == actor1.id end)
+advance(0.3)
+hrpOf(P2).CFrame = CFrame.new(70, Config.Arena.VoidY - 10, 0)
+advance(0.3)
+local pendingAfterAbort = actor1.pendingUlt
+advance(2.5)
+check("E6b 그랩 컷씬 중 피격자 사망: pendingUlt 취소 · 각성(awakenUntil/Fx) 안 켜짐",
+	fireCount("Cutscene", function(p) return p.abort == true and p.casterId == actor1.id end) == victimAbortsBefore + 1
+		and pendingAfterAbort == nil and actor1.awakenUntil == 0
+		and fireCount("Fx", function(p) return p.kind == "awaken" and p.id == actor1.id end) == awakenFxBefore,
+	string.format("pending=%s awaken=%s", tostring(pendingAfterAbort), tostring(actor1.awakenUntil)))
+advance(3.0)
+
 -- E7: HUD 스냅샷(5Hz State)
 fightReset(actor1, actor2)
 actor1.alive = true

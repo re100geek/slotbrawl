@@ -1340,6 +1340,25 @@ end)()
 		returningNow and stillScripted and cs.restores == restoresBefore + 1 and camera.CameraType == "Enum.CameraType.Custom" and clean(),
 		string.format("returning=%s scripted=%s restores=%d", tostring(returningNow), tostring(stillScripted), cs.restores - restoresBefore))
 
+	-- C4b: 복귀 시선 보간: 시작/목표 시선이 정반대여도(영벡터 보간) NaN/영벡터가 나오지 않는다
+	;(function()
+		local fromLook, toLook = Vector3.new(0, 0, 1), Vector3.new(0, 0, -1)
+		local worst, nils = math.huge, 0
+		for step = 0, 20 do
+			local dir = Cutscene.blendLook(fromLook, toLook, step / 20)
+			if dir == nil or dir.X ~= dir.X or dir.Y ~= dir.Y or dir.Z ~= dir.Z then
+				nils = nils + 1
+			else
+				worst = math.min(worst, dir.Magnitude)
+			end
+		end
+		local nanDir = Cutscene.blendLook(Vector3.new(0 / 0, 0, 1), toLook, 0.5)
+		local normal = Cutscene.blendLook(Vector3.new(0, 0, 1), Vector3.new(1, 0, 0), 0.5)
+		check("C4b 복귀 시선 보간: 정반대 시선 전 구간 영벡터/NaN 없음(단위벡터) · NaN 입력은 nil · 일반 보간은 정상",
+			nils == 0 and worst > 0.99 and nanDir == nil and normal ~= nil and normal.X > 0.5 and normal.Z > 0.5,
+			string.format("nils=%d worst=%s", nils, tostring(worst)))
+	end)()
+
 	-- C5: 중단(abort)·서버 abort 신호: 즉시 복원
 	cs.play(payload(me, "P:901"))
 	run(0.9)
@@ -1455,6 +1474,30 @@ end)()
 	local fallback = gui.attackButton.label.Text == "ATTACK" and gui.guardButton.label.Text == "GUARD" and gui.ultText.Text == "AWAKEN 5s"
 	Hud.update(gui, stateWith(0, nil))
 	check("A3 각성 이름이 없는 키트는 기본 이름(ATTACK/SKILL/GUARD/DASH · AWAKEN)으로 채움", fallback, gui.attackButton.label.Text)
+	-- A3b: 각성 중 궁 게이지가 다시 100% 가 되면 ULT READY(금색 · ULT!) 가 보이고, 남은 시간도 같이 표시된다
+	do
+		local ready = stateWith(6, "thunder_flash")
+		ready.me.ultGauge = Config.Combat.UltGaugeMax
+		Hud.update(gui, ready)
+		local mode3 = KitTable.get("thunder_flash").ult.mode
+		local readyShown = gui.ultText.Text == "ULT READY · " .. mode3.gauge .. " 6s" and gui.ultButton.label.Text == "ULT!"
+			and gui.ultButton.face.BackgroundColor3 == Hud.COLORS.gold and gui.ultFill.BackgroundColor3 == Hud.COLORS.gold
+			and math.abs(gui.ultFill.Size.X.Scale - 1) < 1e-6 and gui.ultReady == true
+			and gui.attackButton.label.Text == mode3.skills[1]
+		check("A3b 각성 중 궁 게이지 100%: ULT READY · ULT!(금색) 유지 + 각성 남은 시간 표시 + 4칸은 각성 이름", readyShown,
+			string.format("%s / %s face=%s fill=%s size=%s ready=%s atk=%s", gui.ultText.Text, gui.ultButton.label.Text,
+				tostring(gui.ultButton.face.BackgroundColor3 == Hud.COLORS.gold), tostring(gui.ultFill.BackgroundColor3 == Hud.COLORS.gold),
+				tostring(gui.ultFill.Size.X.Scale), tostring(gui.ultReady), gui.attackButton.label.Text))
+		local drained = stateWith(6, "thunder_flash")
+		drained.me.ultGauge = 40
+		Hud.update(gui, drained)
+		check("A3c 각성 중 게이지가 다시 비면 남은 시간 게이지로 복귀(READY 해제)",
+			gui.ultText.Text == mode3.gauge .. " 6s" and gui.ultButton.label.Text == "6s" and gui.ultReady == false, gui.ultText.Text)
+		Hud.update(gui, ready)
+		Hud.update(gui, stateWith(0, nil))
+		check("A3d 각성 종료 시 READY 상태에서도 4칸 기본 문구로 복귀",
+			gui.attackButton.label.Text == "ATK" and gui.ultText.Text == "ULT 0%" and gui.ultButton.label.Text == "ULT")
+	end
 	-- 모든 레이아웃에서 각성 중에도 겹침·이탈 없음(문구만 바뀌므로 버튼 사각형이 같아야 한다)
 	local sweepOk = true
 	for _, size in ipairs({ { 390, 844 }, { 844, 390 }, { 360, 640 }, { 1280, 720 } }) do

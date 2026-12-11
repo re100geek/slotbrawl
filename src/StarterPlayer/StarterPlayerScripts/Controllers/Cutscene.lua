@@ -303,6 +303,23 @@ local function impactEvent(events, p, kitId)
 end
 
 ----------------------------------------------------------------- 컨트롤러
+-- 복귀 시선 보간. 시작/목표 시선이 정반대면 u≈0.5 에서 Lerp 결과가 영벡터가 되고,
+-- CFrame.new(pos, pos + 0) 은 NaN 카메라를 만든다. 영벡터 근처면 목표 시선으로 대체하고,
+-- 값이 깨졌으면(NaN) nil 을 돌려 호출부가 이번 프레임 갱신을 건너뛰게 한다. 항상 단위벡터 또는 nil.
+function Cutscene.blendLook(fromLook, toLook, u)
+	local dir = fromLook:Lerp(toLook, u)
+	if dir.X ~= dir.X or dir.Y ~= dir.Y or dir.Z ~= dir.Z then
+		return nil
+	end
+	if dir.Magnitude < 0.01 then
+		dir = toLook
+	end
+	if dir.Magnitude < 0.001 then
+		return nil
+	end
+	return dir.Unit
+end
+
 function Cutscene.new(playerGui, fx)
 	local self = {}
 	local player = Players.LocalPlayer
@@ -812,8 +829,10 @@ function Cutscene.new(playerGui, fx)
 				pcall(function()
 					local from = returning.from
 					local pos = from.Position:Lerp(target.Position, u)
-					local dir = from.LookVector:Lerp(target.LookVector, u)
-					camera.CFrame = CFrame.new(pos, pos + dir)
+					local dir = Cutscene.blendLook(from.LookVector, target.LookVector, u)
+					if pos.X == pos.X and dir then
+						camera.CFrame = CFrame.new(pos, pos + dir)
+					end
 					camera.FieldOfView = returning.fromFov + (Config.Fx.BaseFov - returning.fromFov) * u
 				end)
 			end

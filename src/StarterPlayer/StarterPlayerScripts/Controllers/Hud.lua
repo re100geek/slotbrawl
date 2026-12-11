@@ -1322,6 +1322,7 @@ end
 
 -- 각성(버서크) 모드: 궁 직후 Config.Awaken.Duration 초 동안 스킬바 4칸(ATK/SKILL/BLOCK/DASH)이
 -- 키트의 각성 이름(ult.mode.skills)과 오라 색 테두리로 바뀌고, ULT 칸·궁 바는 남은 시간 게이지로 바뀐다.
+-- 단, 각성 중 궁 게이지가 다시 100% 가 되면 궁 바/ULT 칸은 ULT READY(금색) 표시를 유지한다.
 -- 이 함수는 표시만 바꾼다(버프 수치는 서버가 적용): 버튼이 보내는 행동(공격/스킬/가드/대시)과 서버 수치는 그대로다.
 Hud.AWAKEN_CELLS = {
 	{ key = "attackButton", default = "ATK" },
@@ -1363,17 +1364,22 @@ function Hud.applyAwaken(refs, me)
 	if on then
 		local duration = math.max(1, Config.Awaken.Duration)
 		local ratio = math.clamp(remain / duration, 0, 1)
-		local text = string.format("%s %ds", gaugeName, math.ceil(remain))
-		refs.ultText.Text = text
-		refs.ultFill.Size = UDim2.fromScale(ratio, 1)
-		refs.ultFill.BackgroundColor3 = aura
-		if ultBtn then
-			ultBtn.label.Text = string.format("%ds", math.ceil(remain))
-			ultBtn.face.BackgroundColor3 = aura
-			ultBtn.baseColor = aura
-			ultBtn.label.TextColor3 = COLORS.ink
-			ultBtn.ring.Color = aura
-			ultBtn.charge.Size = UDim2.fromScale(1, ratio)
+		-- 각성 중에도 궁 게이지가 다시 가득 차면 ULT READY 가 우선한다(궁은 실제로 쓸 수 있다).
+		-- 이때 바는 금색 가득, 텍스트는 READY + 각성 남은 시간, ULT 칸은 Hud.update 가 칠한 금색 "ULT!" 를 그대로 둔다.
+		if refs.ultReady then
+			refs.ultText.Text = string.format("ULT READY · %s %ds", gaugeName, math.ceil(remain))
+		else
+			refs.ultText.Text = string.format("%s %ds", gaugeName, math.ceil(remain))
+			refs.ultFill.Size = UDim2.fromScale(ratio, 1)
+			refs.ultFill.BackgroundColor3 = aura
+			if ultBtn then
+				ultBtn.label.Text = string.format("%ds", math.ceil(remain))
+				ultBtn.face.BackgroundColor3 = aura
+				ultBtn.baseColor = aura
+				ultBtn.label.TextColor3 = COLORS.ink
+				ultBtn.ring.Color = aura
+				ultBtn.charge.Size = UDim2.fromScale(1, ratio)
+			end
 		end
 	end
 end
@@ -1491,7 +1497,8 @@ function Hud.update(refs, state)
 	end
 	skillBtn.baseColor = skillBtn.face.BackgroundColor3
 
-	-- 각성 모드: 위에서 쓴 SKILL/ULT 문구를 각성 표시로 덮어쓰고, 끝나면 기본 문구로 되돌린다
+	-- 각성 모드: 위에서 쓴 SKILL 문구와 궁 바/ULT 칸을 각성 표시로 덮어쓴다(궁 게이지가 가득이면 READY 유지).
+	-- 끝나면 기본 문구로 되돌린다(ULT 칸은 위 update 가 매 프레임 다시 칠한다)
 	Hud.applyAwaken(refs, me)
 
 	-- 콤보: 1.2초 안에 이어지면 증가

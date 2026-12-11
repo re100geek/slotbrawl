@@ -261,6 +261,12 @@ function CombatService.releaseCutscene(actor, partner, casterId)
 	end
 	actor.cutscenePartner = nil
 	actor.cutsceneCasterId = nil
+	-- 시전자의 예약된 궁 판정/각성을 취소한다(예약 콜백이 pendingUlt 토큰을 비교해 건너뛴다).
+	if actor.id == casterId then
+		actor.pendingUlt = nil
+	elseif partner and partner.id == casterId then
+		partner.pendingUlt = nil
+	end
 	Net.fireAll("Cutscene", { abort = true, casterId = casterId, victimId = victimId })
 end
 
@@ -666,7 +672,8 @@ function CombatService.ult(actor)
 		victim.guardUntil = 0
 		victim.combo = 0
 	end
-	actor.pendingUlt = { kitId = kit.id, at = now + ult.impactTime }
+	local pending = { kitId = kit.id, at = now + ult.impactTime }
+	actor.pendingUlt = pending
 	-- 양방향 파트너 연결 + 관성 제거(넉백 중 컷씬 진입 시 절벽 낙사/원점 이탈 방지)
 	actor.cutscenePartner = victim
 	actor.cutsceneCasterId = actor.id
@@ -690,10 +697,15 @@ function CombatService.ult(actor)
 	})
 
 	CombatService.schedule(now + ult.impactTime, function()
-		actor.pendingUlt = nil
+		-- 컷씬이 중간에 풀렸으면(releaseCutscene: 피격자 사망/퇴장 등) pendingUlt 가 비워졌거나 다른 값이다.
+		-- 그 경우 각성·판정 모두 건너뛴다. 늦게 켜진 각성 버프가 남지 않게 하는 안전장치.
+		local cancelled = actor.pendingUlt ~= pending
+		if not cancelled then
+			actor.pendingUlt = nil
+		end
 		local hitCount = 0
 		-- 시전자가 컷씬 중 나갔거나 죽었으면 판정하지 않는다
-		if actor.alive and Roster.actors[actor.id] == actor then
+		if not cancelled and actor.alive and Roster.actors[actor.id] == actor then
 			-- 각성(버서크) 모드 진입: 대미지/이동속도 버프(서버) + 스킬바 4칸 교체(클라 표시, 스냅샷 awaken 으로 전달)
 			actor.awakenUntil = now + ult.impactTime + Config.Awaken.Duration
 			actor.awakenKitId = kit.id
