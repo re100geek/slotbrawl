@@ -294,6 +294,11 @@ Config.Fx = {
 	-- 롤 시작 시 슬롯 바 확대(UIScale). 화면 폭을 넘지 않게 Hud 가 상한을 건다(좁은 폰에서는 1에 가까워진다).
 	RollBarScale = 1.55,
 	RollBarScaleTime = 0.2,
+	-- 확대된 바 때문에 결과 배너가 내려갈 때, 확대된 바 아래변에서 띄우는 여유(px). 복귀 오버슈트·아래 이동분을 흡수한다.
+	RollBannerGap = 12,
+	-- 3번 정지 기울기가 위 줄(ROLL 타이머·KO 칩)·상단바·터치 버튼을 침범하지 않게 Hud.rollGeometry 가 y 상승량을 줄이거나(k)
+	-- 모든 카드를 아래로 내릴 수 있는(d) 최대 px. 넓은 화면은 k=1, d=0 이라 스펙 수치 그대로다.
+	RollTiltMaxDrop = 4,
 	-- 예고 맥박: 2번 정지 후 RollTeaseDelay 뒤 첫 맥박, RollTeaseLead/2 간격 두 번, 마지막 맥박 후 RollTeaseLead/2 뒤 3번 정지.
 	-- 1·2번이 같을 때만 3번 정지가 그만큼 늦어진다(Hud.rollSchedule 이 Hud·Fx 공용 계산).
 	RollTeaseLead = 0.34,

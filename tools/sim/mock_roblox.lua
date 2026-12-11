@@ -1300,7 +1300,20 @@ local function enumName(v)
 	return tostring(v or "")
 end
 
+-- 직접 자식 UIScale 의 Scale(없으면 1)
+local function ownUiScale(inst)
+	for _, c in ipairs(rawData(inst).children) do
+		local cd = rawData(c)
+		if cd.class == "UIScale" then
+			return cd.props.Scale or 1
+		end
+	end
+	return 1
+end
+
 -- 특정 GuiObject 의 화면 사각형 {x, y, w, h} 을 계산한다.
+-- UIScale 반영: 객체 자신의 UIScale 은 그 객체의 크기를(앵커 기준 고정), 조상의 UIScale 은 자손의 Offset 값을 곱한다.
+-- 회전(Rotation)은 반영하지 않는다(검사 쪽에서 중심·크기로 직접 계산).
 function G.UI_RECT(inst)
 	local chain = {}
 	local node = inst
@@ -1314,13 +1327,21 @@ function G.UI_RECT(inst)
 	local inset = (rawData(node).props.IgnoreGuiInset == true) and 0 or G.GUI_INSET
 	local rect = { x = 0, y = inset, w = G.VIEWPORT_W, h = G.VIEWPORT_H - inset }
 	local parentInst = node
+	local k = 1 -- 조상 UIScale 누적(자신 제외)
 	for _, child in ipairs(chain) do
 		local cd = rawData(child)
 		local props = cd.props
-		local w = udimValue(props.Size and props.Size.X, rect.w)
-		local h = udimValue(props.Size and props.Size.Y, rect.h)
-		local x = rect.x + udimValue(props.Position and props.Position.X, rect.w)
-		local y = rect.y + udimValue(props.Position and props.Position.Y, rect.h)
+		local u = ownUiScale(child)
+		local function scaled(udim, size)
+			if not udim then
+				return 0
+			end
+			return (udim.Scale or 0) * size + (udim.Offset or 0) * k
+		end
+		local w = scaled(props.Size and props.Size.X, rect.w) * u
+		local h = scaled(props.Size and props.Size.Y, rect.h) * u
+		local x = rect.x + scaled(props.Position and props.Position.X, rect.w)
+		local y = rect.y + scaled(props.Position and props.Position.Y, rect.h)
 		local kind, layout = findLayout(parentInst)
 		if kind then
 			local ld = layout.props
@@ -1393,6 +1414,7 @@ function G.UI_RECT(inst)
 		end
 		rect = { x = x, y = y, w = w, h = h }
 		parentInst = child
+		k = k * u
 	end
 	return rect
 end

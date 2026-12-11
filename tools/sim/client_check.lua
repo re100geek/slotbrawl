@@ -566,9 +566,11 @@ local function snapshotTilt()
 	end
 	return rows
 end
+-- 회전은 항상 -RollTiltDeg×n. y 는 스펙식 -(i-1)×RollTiltStepY×n 에 화면별 상승 배율 k·내림 d(Hud.rollGeometry)를 곱해 더한 값
 local function tiltIs(n, rows)
 	for i, row in ipairs(rows) do
-		if not approx(row.rot, -Config.Fx.RollTiltDeg * n, 0.001) or not approx(row.dy, -(i - 1) * Config.Fx.RollTiltStepY * n, 0.001) then
+		local rot, dy = Hud.tiltFor(n, i, gui.rollK, gui.rollD)
+		if not approx(row.rot, -Config.Fx.RollTiltDeg * n, 0.001) or not approx(row.rot, rot, 0.001) or not approx(row.dy, dy, 0.001) then
 			return false
 		end
 	end
@@ -634,16 +636,23 @@ check("S3 tiltAngle: 0 → -4 → -8 → -12 단조 증가(크기) · 3번째에
 		return t
 	end)(), ","))
 
--- 카드별 회전·y: 1번째 정지(n=1) / 3번째 정지(n=3) 순간, 그리고 복귀 지연·복귀 후
+-- 카드별 회전·y: 1번째 정지(n=1) / 3번째 정지(n=3) 순간, 그리고 복귀 지연·복귀 후.
+-- 넓은 PC 화면(1280x720)에서는 위 줄 칩과 겹치지 않아 y 상승 배율 k=1(스펙 수치 -(i-1)×8×n 그대로)이다.
+G.GUI_INSET = 36
+G.SET_VIEWPORT(1280, 720)
+Hud.applyLayout(gui, Vector2.new(1280, 720), false)
 Hud.cancelRoll(gui)
 Hud.playRoll(gui, payload)
+check("S3a 1280x720 PC: 확대 1.55배 · y 상승 배율 k=1(스펙 수치 그대로) · 내림 d ≤ RollTiltMaxDrop",
+	approx(gui.slotScale.Scale, fx.RollBarScale, 0.0001) and gui.rollK == 1 and gui.rollD >= 0 and gui.rollD <= fx.RollTiltMaxDrop,
+	string.format("scale=%.2f k=%s d=%s", gui.slotScale.Scale, tostring(gui.rollK), tostring(gui.rollD)))
 local guard = 0
 while gui.slotCards[1].spinning and guard < 400 do
 	GAME.step(0.01)
 	guard = guard + 1
 end
 local atFirst = snapshotTilt()
-check("S3b 1번 정지: 모든 카드 -4° · y = -(i-1)×8 · 추세선 표시", tiltIs(1, atFirst) and gui.trendLine.Visible == true)
+check("S3b 1번 정지: 모든 카드 -4° · y = -(i-1)×8(×k, +d/3) · 추세선 표시", tiltIs(1, atFirst) and gui.trendLine.Visible == true)
 guard = 0
 while gui.slotCards[3].spinning and guard < 400 do
 	GAME.step(0.01)
@@ -652,8 +661,10 @@ end
 local atThird = snapshotTilt()
 local lineTilted = gui.trendLine.Rotation
 local gx = (gui.slotCards[3].baseX - gui.slotCards[1].baseX)
-check("S3c 3번 정지: 모든 카드 -12° · y = 0/-24/-48 · 추세선이 카드 1·3 중심을 오른쪽 위로 잇는다",
-	tiltIs(3, atThird) and lineTilted < 0 and approx(lineTilted, math.deg(math.atan(-48 / gx)), 0.01)
+local _, yLast = Hud.tiltFor(3, 3, gui.rollK, gui.rollD)
+local _, yFirst = Hud.tiltFor(3, 1, gui.rollK, gui.rollD)
+check("S3c 3번 정지: 모든 카드 -12° · y = 0/-24/-48(k=1, 내림 d 포함) · 추세선이 카드 1·3 중심을 오른쪽 위로 잇는다",
+	tiltIs(3, atThird) and lineTilted < 0 and approx(lineTilted, math.deg(math.atan((yLast - yFirst) / gx)), 0.01)
 		and approx(gui.trendLine.Size.Y.Offset, Config.Fx.RollTrendThickness, 0.0001) and gui.trendLine.ZIndex < (gui.slotCards[1].button.ZIndex or 1),
 	string.format("line=%.2f", lineTilted))
 GAME.step(Config.Fx.RollTiltReturnDelay - 0.01)
@@ -742,6 +753,13 @@ local function checkNames(vpName)
 		if reel.b > sk.y + 0.01 or sk.b > rar.y + 0.01 or reel.y < 0 or sk.r > cw + 0.01 then
 			bad("이름·스킬·등급 줄이 겹치거나 카드 밖")
 		end
+		-- 키캡(PC) × 스킬 줄: 키캡이 보이면 두 사각형이 겹치지 않아야 한다(작은 PC 창 회귀)
+		if c.keycap.Visible then
+			local key = relBox(c.keycap, cw, ch)
+			if key.x < sk.r - 0.01 and sk.x < key.r - 0.01 and key.y < sk.b - 0.01 and sk.y < key.b - 0.01 then
+				bad(string.format("keycap × skillName 겹침 (key.b=%.0f skill.y=%.0f)", key.b, sk.y))
+			end
+		end
 	end
 end
 for _, vp in ipairs(viewports) do
@@ -788,13 +806,16 @@ for _, vp in ipairs({ viewports[1], viewports[4], viewports[5], viewports[3] }) 
 	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), vp.touch)
 	local before = rectOf(gui.slotBar)
 	local childPos = gui.slotCards[1].button.Position.X.Offset
+	local barSizeX, barPosY = gui.slotBar.Size.X.Offset, gui.slotBar.Position.Y.Offset
 	Hud.playRoll(gui, payload)
 	local s = gui.slotScale.Scale
-	local after = rectOf(gui.slotBar) -- 레이아웃 좌표는 그대로여야 한다(재계산 금지)
+	local after = rectOf(gui.slotBar) -- UIScale 반영 사각형: 폭 = 원래 × s, 가운데·위쪽 고정
 	local sw = before.w * s
 	local sch = Hud.barScaleFor(gui)
 	if not (approx(s, sch, 0.0001) and s >= 1 and s <= fx.RollBarScale + 0.0001 and sw <= vp.w + 0.01
-		and before.x == after.x and before.w == after.w and childPos == gui.slotCards[1].button.Position.X.Offset) then
+		and approx(after.w, sw, 0.01) and approx(after.x + after.w / 2, before.x + before.w / 2, 0.01) and approx(after.y, before.y, 0.01)
+		and gui.slotBar.Size.X.Offset == barSizeX and gui.slotBar.Position.Y.Offset == barPosY -- 레이아웃 값 자체는 그대로(재계산 금지)
+		and childPos == gui.slotCards[1].button.Position.X.Offset) then
 		scaleOk = false
 		scaleDetail = string.format("%s scale=%.3f bar=%.0f vp=%d", vp.name, s, before.w, vp.w)
 	end
@@ -812,6 +833,158 @@ for _, vp in ipairs({ viewports[1], viewports[4], viewports[5], viewports[3] }) 
 	GAME.step(1.0)
 end
 check("S6 슬롯 바 확대: 넓은 화면 1.55배 · 모든 화면에서 확대 폭 ≤ 화면 폭 · 레이아웃 좌표 불변 · total 뒤 1배 원복", scaleOk, scaleDetail)
+G.GUI_INSET = baseInset
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
+Hud.cancelRoll(gui)
+GAME.step(1.0)
+
+-- S7: 확대(1.55x) + 3번 정지 기울기가 다른 HUD 를 침범하지 않는다(UIScale·회전 반영 외접 사각형, 롤 전 구간 0.01초 샘플링)
+--   (a) 어떤 카드도 상단바 위(HUD y<0)·화면 밖으로 나가지 않는다  (b) 3번 카드는 ROLL 타이머를, 모든 카드는 상태 패널·KO 칩을 침범하지 않는다
+--   (c) 터치 버튼·PC 핫바 버튼·순위표를 침범하지 않는다  (d) 결과 배너(x3 JACKPOT!)는 확대된 바 아래변 · 카드 · 태그와 겹치지 않고, 위쪽 ZIndex 를 가진다
+local function cardBox(c)
+	local r = rectOf(c.button) -- 바 UIScale·카드 UIScale 반영(회전은 미반영)
+	local u = c.scale.Scale
+	local w, h = r.w / u, r.h / u -- 펑(RollPopScale)은 제외하고 기울기·확대만 본다
+	local th = math.rad(c.button.Rotation)
+	local bw = w * math.abs(math.cos(th)) + h * math.abs(math.sin(th))
+	local bh = w * math.abs(math.sin(th)) + h * math.abs(math.cos(th))
+	local cx, cy = r.x + r.w / 2, r.y + r.h / 2
+	return { x = cx - bw / 2, y = cy - bh / 2, w = bw, h = bh }
+end
+local function describe(b)
+	return string.format("(%.0f,%.0f %.0fx%.0f)", b.x, b.y, b.w, b.h)
+end
+local s7Ok, s7Detail, s7Samples, s7Banner = true, "", 0, 0
+local geoNotes = {}
+for _, vp in ipairs(viewports) do
+	G.GUI_INSET = vp.inset
+	G.SET_VIEWPORT(vp.w, vp.h)
+	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), vp.touch)
+	Hud.cancelRoll(gui)
+	local function fail(why)
+		if s7Ok then
+			s7Detail = vp.name .. " " .. why
+		end
+		s7Ok = false
+	end
+	local M = gui.metrics
+	local others = {} -- 모든 카드가 피할 것: 상태 패널·KO 칩·⚙·버튼·(보이면) 순위표
+	local function addObs(name, inst)
+		if inst and inst.Visible ~= false then
+			others[#others + 1] = { name = name, rect = rectOf(inst) }
+		end
+	end
+	addObs("statusPanel", gui.statusPanel)
+	addObs("koChip", gui.koChip)
+	for _, key in ipairs(BUTTONS) do
+		addObs(key, gui[key] and gui[key].button)
+	end
+	if gui.boardPanel and gui.boardPanel.Visible then
+		addObs("board", gui.boardPanel)
+	end
+	for i, r in ipairs(M.btnRects or {}) do
+		others[#others + 1] = { name = "btnRect" .. i, rect = { x = r.x, y = r.y + vp.inset, w = r.w, h = r.h } }
+	end
+	local timerRect = rectOf(gui.rollTimer)
+
+	local t0 = GAME.clock()
+	Hud.playRoll(gui, payload)
+	local geo = string.format("%s scale=%.2f k=%.1f d=%d", vp.name, gui.slotScale.Scale, gui.rollK, gui.rollD)
+	geoNotes[#geoNotes + 1] = geo
+	local bannerShown = false
+	for _ = 1, math.floor((plainSched.total + 0.3) / 0.01) do
+		GAME.step(0.01)
+		local t = GAME.clock() - t0
+		if not bannerShown and t >= plainSched.settle then
+			Hud.banner(gui, "x3 JACKPOT!", 1.6, Hud.COLORS.gold) -- Fx 가 settle 에 띄우는 결과 배너와 같은 호출
+			bannerShown = true
+		end
+		local boxes = {}
+		for i, c in ipairs(gui.slotCards) do
+			local b = cardBox(c)
+			boxes[i] = b
+			s7Samples = s7Samples + 1
+			if b.y < vp.inset - 0.01 then
+				fail(string.format("t=%.2f 카드%d 가 상단바 위(HUD y<0)로 나감 %s", t, i, describe(b)))
+			end
+			if b.x < -0.01 or b.x + b.w > vp.w + 0.01 then
+				fail(string.format("t=%.2f 카드%d 가 화면 가로 밖 %s", t, i, describe(b)))
+			end
+			if i == #gui.slotCards and overlap(b, timerRect) then
+				fail(string.format("t=%.2f 카드%d 가 rollTimer 침범 %s × %s", t, i, describe(b), describe(timerRect)))
+			end
+			for _, o in ipairs(others) do
+				if overlap(b, o.rect) then
+					fail(string.format("t=%.2f 카드%d 가 %s 침범 %s × %s", t, i, o.name, describe(b), describe(o.rect)))
+				end
+			end
+		end
+		if gui.banner.Visible then
+			s7Banner = s7Banner + 1
+			local br = rectOf(gui.banner)
+			local barR = rectOf(gui.slotBar)
+			if gui.slotScale.Scale > 1.0001 and br.y < barR.y + barR.h - 0.01 then
+				fail(string.format("t=%.2f 배너가 확대된 바 아래변보다 위 (banner.y=%.0f barBottom=%.0f)", t, br.y, barR.y + barR.h))
+			end
+			for i, b in ipairs(boxes) do
+				if overlap(br, b) then
+					fail(string.format("t=%.2f 배너가 카드%d 와 겹침 %s × %s", t, i, describe(br), describe(b)))
+				end
+				local c = gui.slotCards[i]
+				for _, tag in ipairs({ c.oddsTag, c.synergyPill }) do
+					if tag.Visible and overlap(br, rectOf(tag)) then
+						fail(string.format("t=%.2f 배너가 카드%d %s 와 겹침", t, i, tag.Name))
+					end
+				end
+			end
+			for _, o in ipairs(others) do
+				if overlap(br, o.rect) then
+					fail(string.format("t=%.2f 배너가 %s 와 겹침", t, o.name))
+				end
+			end
+			if not ((gui.banner.ZIndex or 1) > (gui.slotBar.ZIndex or 1)) then
+				fail("배너 ZIndex 가 슬롯 바보다 위가 아님")
+			end
+		end
+	end
+	-- 롤이 끝나면(total 뒤) 슬롯 바 1배 · 배너는 제자리(M.bannerY)
+	local br = rectOf(gui.banner)
+	if gui.slotScale.Scale ~= 1 or not approx(br.y - vp.inset, M.bannerY, 0.01) then
+		fail(string.format("롤 종료 뒤 원복 안 됨 (scale=%.2f banner.y=%.0f want=%.0f)", gui.slotScale.Scale, br.y - vp.inset, M.bannerY))
+	end
+	GAME.step(2.0)
+	Hud.cancelRoll(gui)
+end
+check("S7 확대+기울기 충돌 0: 14개 화면 전 구간 — 상단바(y<0)·화면 밖·ROLL 타이머(3번 카드)·KO 칩·상태 패널·터치/핫바 버튼 침범 없음 · 배너는 확대된 바·카드·태그 아래 · ZIndex 위",
+	s7Ok and s7Samples >= #viewports * 3 * 250 and s7Banner >= #viewports * 60, s7Detail .. string.format(" samples=%d bannerSamples=%d", s7Samples, s7Banner))
+check("S7b 화면별 확대·기울기 한도(정보): 넓은 PC 는 1.55배 · 상승 k=1, 좁은 화면은 scale≈1 · k↓",
+	geoNotes[4] ~= nil and string.find(geoNotes[4], "scale=1.55 k=1.0", 1, true) ~= nil and string.find(geoNotes[5], "scale=1.55 k=1.0", 1, true) ~= nil,
+	table.concat(geoNotes, " | "))
+
+-- 롤 도중 리사이즈: 확대 중이면 새 화면 크기에 맞게 즉시 재클램프(화면 폭을 넘지 않는다) · 롤이 끝났으면 건드리지 않는다
+G.GUI_INSET = 36
+G.SET_VIEWPORT(1280, 720)
+Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+Hud.cancelRoll(gui)
+Hud.playRoll(gui, payload)
+local bigScale = gui.slotScale.Scale
+GAME.step(0.3)
+G.GUI_INSET = 44
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
+local clampedScale = gui.slotScale.Scale
+local clampedRect = rectOf(gui.slotBar)
+check("S8 롤 중 applyLayout: 1280→390 으로 바뀌면 slotScale 이 즉시 barScaleFor 로 재클램프 · 바가 화면 폭 안 · 배너 위치 동기",
+	approx(bigScale, fx.RollBarScale, 0.0001) and approx(clampedScale, Hud.barScaleFor(gui), 0.0001) and clampedScale < bigScale
+		and clampedRect.w <= 390 + 0.01 and gui.rollK == Hud.rollGeometry(gui).k
+		and approx(rectOf(gui.banner).y - 44, Hud.bannerRect(gui, clampedScale), 0.01),
+	string.format("big=%.2f clamped=%.2f barW=%.0f", bigScale, clampedScale, clampedRect.w))
+GAME.step(plainSched.total + 0.5)
+G.GUI_INSET = 36
+G.SET_VIEWPORT(1280, 720)
+Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+check("S8b 롤이 끝난 뒤 applyLayout 은 슬롯 바 배율을 건드리지 않는다(1배 유지)", gui.slotScale.Scale == 1 and gui.barEnlarged == false)
 G.GUI_INSET = baseInset
 G.SET_VIEWPORT(390, 844)
 Hud.applyLayout(gui, Vector2.new(390, 844), true)
