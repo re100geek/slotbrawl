@@ -24,6 +24,7 @@ KitTable.Rarities = {
 	mythic = { id = "mythic", label = "MYTHIC", color = Color3.fromRGB(255, 204, 68), rank = 5 },
 }
 
+-- skill.short: 슬롯 카드 하단 한 줄에 쓰는 스킬 약칭(한 단어, 8자 이내). 없으면 skill.name 을 쓴다.
 -- ult.mode (선택): 각성 모드 표시. 없는 키트는 Hud 가 기본 이름(ATTACK/SKILL/GUARD/DASH)으로 채운다.
 -- 스펙 표에 없는 구현 기본값(knock)은 이 표 안에서만 정한다: 스킬 knock / 궁극기 knock.
 KitTable.Kits = {
@@ -36,7 +37,7 @@ KitTable.Kits = {
 		accent = Color3.fromRGB(245, 245, 250),
 		m1 = { range = 8.5, dmg = { 5, 5, 6, 10 }, knock = 52 },
 		skill = {
-			name = "WHIP SHOT", archetype = "projectile_snap",
+			name = "WHIP SHOT", short = "WHIP", archetype = "projectile_snap",
 			range = 22, damage = 18, cd = 7.0, guardBreak = false,
 			width = 3.2, knock = 46, windup = 0.12,
 		},
@@ -57,7 +58,7 @@ KitTable.Kits = {
 		accent = Color3.fromRGB(38, 36, 42),
 		m1 = { range = 7.5, dmg = { 5, 6, 6, 11 }, knock = 56 },
 		skill = {
-			name = "JET DETONATION", archetype = "dash_blast",
+			name = "JET DETONATION", short = "JET", archetype = "dash_blast",
 			range = 20, damage = 20, cd = 7.5, guardBreak = true,
 			radius = 9, knock = 52, windup = 0.28, travel = 0.30,
 		},
@@ -79,7 +80,7 @@ KitTable.Kits = {
 		accent = Color3.fromRGB(240, 248, 255),
 		m1 = { range = 8.0, dmg = { 6, 6, 7, 11 }, knock = 54 },
 		skill = {
-			name = "BOLT DRAW", archetype = "dash_slash",
+			name = "BOLT DRAW", short = "BOLT", archetype = "dash_slash",
 			range = 28, damage = 22, cd = 7.5, guardBreak = false,
 			width = 4, knock = 40, windup = 0.20,
 		},
@@ -102,7 +103,7 @@ KitTable.Kits = {
 		accent = Color3.fromRGB(164, 170, 182),
 		m1 = { range = 8.5, dmg = { 6, 7, 7, 12 }, knock = 56 },
 		skill = {
-			name = "RIPCORD HOOK", archetype = "grapple_pull",
+			name = "RIPCORD HOOK", short = "HOOK", archetype = "grapple_pull",
 			range = 22, damage = 24, cd = 8.0, guardBreak = true,
 			width = 3.4, pullGap = 4, knock = 30, windup = 0.15,
 		},
@@ -124,7 +125,7 @@ KitTable.Kits = {
 		accent = Color3.fromRGB(64, 210, 255),
 		m1 = { range = 8.5, dmg = { 7, 7, 8, 13 }, knock = 60 },
 		skill = {
-			name = "CRIMSON REPULSE", archetype = "projectile_blast",
+			name = "CRIMSON REPULSE", short = "REPULSE", archetype = "projectile_blast",
 			range = 28, damage = 26, cd = 8.5, guardBreak = true,
 			width = 3.4, knock = 58, windup = 0.22,
 		},

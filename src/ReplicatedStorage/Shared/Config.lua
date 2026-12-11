@@ -270,14 +270,30 @@ Config.Fx = {
 	DebrisLife = 3.5,
 	DustLife = 0.45,
 	SparkLife = 0.22,
-	-- 슬롯 롤: 릴이 도는 시간(첫 슬롯이 멈추는 시각)과 왼쪽부터 하나씩 멈추는 간격
-	RollFirstStop = 0.45,
-	RollStagger = 0.22,
+	-- 슬롯 롤: 릴이 도는 시간(첫 슬롯이 멈추는 시각)과 왼쪽부터 하나씩 멈추는 간격.
+	-- 정지 시각 1.00 / 1.38 / 1.76초, 마지막 정지 +RollSettleDelay = settle(결과 문구·효과음), settle +RollResultHold = 롤 연출 종료(전체 2.53초).
+	RollFirstStop = 1.00,
+	RollStagger = 0.38,
+	RollSettleDelay = 0.22,
+	RollResultHold = 0.55,
 	RollPopScale = 1.38,
 	-- 롤 글자 릴: 초당 스쳐 가는 칸 수 / 정지 시 Quad Out 감속 시간 / 3번 슬롯 시너지 예고(멈추기 전 맥박 구간) /
 	-- Epic·Mythic 빛줄기 수명(전투 시야를 가리지 않게 슬롯 바 주변에만)
 	RollScrollSpeed = 16,
-	RollDecelTime = 0.3,
+	RollDecelTime = 0.42,
+	-- 2D 기울기 그래프: 슬롯이 하나 잠길 때마다(n = 잠긴 수) 카드 회전 = -RollTiltDeg × n,
+	-- 카드 i 의 y 오프셋 = -(i-1) × RollTiltStepY × n (오른쪽으로 갈수록 계단식으로 올라간다).
+	-- 3번 정지 +RollTiltReturnDelay 뒤 RollTiltReturnTime(Back Out)으로 0 으로 탄성 복귀. 한 단계 이동은 RollTiltStepTime.
+	RollTiltDeg = 4,
+	RollTiltStepY = 8,
+	RollTiltStepTime = 0.14,
+	RollTiltReturnDelay = 0.18,
+	RollTiltReturnTime = 0.32,
+	-- 카드 중심을 잇는 추세선(슬롯 바 뒤)
+	RollTrendThickness = 2,
+	-- 롤 시작 시 슬롯 바 확대(UIScale). 화면 폭을 넘지 않게 Hud 가 상한을 건다(좁은 폰에서는 1에 가까워진다).
+	RollBarScale = 1.55,
+	RollBarScaleTime = 0.2,
 	-- 예고 맥박: 2번 정지 후 RollTeaseDelay 뒤 첫 맥박, RollTeaseLead/2 간격 두 번, 마지막 맥박 후 RollTeaseLead/2 뒤 3번 정지.
 	-- 1·2번이 같을 때만 3번 정지가 그만큼 늦어진다(Hud.rollSchedule 이 Hud·Fx 공용 계산).
 	RollTeaseLead = 0.34,

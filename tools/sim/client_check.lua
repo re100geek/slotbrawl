@@ -547,6 +547,277 @@ end
 check("U28 펑 연출 종료 후 스케일 1·회전 0으로 안착(찌그러짐 없음)", scaleOk)
 check("U29 펀치 스케일이 1보다 크게 설정됨(손맛)", Config.Fx.RollPopScale > 1.1 and Config.Fx.RollStagger >= 0.15)
 
+-- 롤 연출 개편 S1~S6: 시간 구조 · 기울기 그래프 · 크기/정보 -----------------------------
+-- 목 시계는 step 만큼 한 번에 점프하므로 0.01초씩 쪼개 정지 시각·기울기 변화를 관측한다.
+local function approx(a, b, tol)
+	return math.abs(a - b) <= (tol or 0.0001)
+end
+local function relBox(inst, pw, ph)
+	local w = inst.Size.X.Scale * pw + inst.Size.X.Offset
+	local h = inst.Size.Y.Scale * ph + inst.Size.Y.Offset
+	local x = inst.Position.X.Scale * pw + inst.Position.X.Offset - ((inst.AnchorPoint and inst.AnchorPoint.X) or 0) * w
+	local y = inst.Position.Y.Scale * ph + inst.Position.Y.Offset - ((inst.AnchorPoint and inst.AnchorPoint.Y) or 0) * h
+	return { x = x, y = y, w = w, h = h, r = x + w, b = y + h }
+end
+local function snapshotTilt()
+	local rows = {}
+	for i, c in ipairs(gui.slotCards) do
+		rows[i] = { rot = c.button.Rotation, dy = c.button.Position.Y.Offset - c.baseY }
+	end
+	return rows
+end
+local function tiltIs(n, rows)
+	for i, row in ipairs(rows) do
+		if not approx(row.rot, -Config.Fx.RollTiltDeg * n, 0.001) or not approx(row.dy, -(i - 1) * Config.Fx.RollTiltStepY * n, 0.001) then
+			return false
+		end
+	end
+	return true
+end
+
+G.GUI_INSET = 44
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
+Hud.cancelRoll(gui)
+local fx = Config.Fx
+local pairSlots = { slots = { "saw_fiend", "saw_fiend", "infinite_void" }, rarities = { "epic", "epic", "mythic" }, synergy = { kind = "pair", kitId = "saw_fiend" } }
+
+-- 한 번 돌리며 정지 시각·tiltAngle 변화를 기록한다
+local function observeRoll(p)
+	Hud.cancelRoll(gui)
+	local t0 = GAME.clock()
+	Hud.playRoll(gui, p)
+	local stopAt, angles, last = {}, {}, nil
+	for _ = 1, 320 do
+		GAME.step(0.01)
+		local t = GAME.clock() - t0
+		for i, c in ipairs(gui.slotCards) do
+			if not c.spinning and not stopAt[i] then
+				stopAt[i] = t
+			end
+		end
+		if gui.tiltAngle ~= last then
+			angles[#angles + 1] = gui.tiltAngle
+			last = gui.tiltAngle
+		end
+	end
+	return stopAt, angles
+end
+
+local plainSched = Hud.rollSchedule(payload.slots)
+local stopPlain, anglesPlain = observeRoll(payload)
+check("S1 시간 구조: 정지 1.00/1.38/1.76초 · settle ≥ 1.9 · 전체 2.53초",
+	plainSched.settle >= 1.9 and approx(plainSched.settle, 1.98, 0.001) and approx(plainSched.total, 2.53, 0.001)
+		and approx(plainSched.stops[1], 1.00, 0.001) and approx(plainSched.stops[2], 1.38, 0.001) and approx(plainSched.stops[3], 1.76, 0.001)
+		and approx(stopPlain[1], 1.00, 0.02) and approx(stopPlain[2], 1.38, 0.02) and approx(stopPlain[3], 1.76, 0.02),
+	string.format("settle=%.2f total=%.2f 관측 %.2f/%.2f/%.2f", plainSched.settle, plainSched.total, stopPlain[1] or -1, stopPlain[2] or -1, stopPlain[3] or -1))
+
+local pairSched = Hud.rollSchedule(pairSlots.slots)
+local stopPair = observeRoll(pairSlots)
+check("S2 정지 간격 ≥ 0.34초 (일반 롤 · 1·2번 일치 예고 롤 둘 다, 관측값)",
+	stopPlain[2] - stopPlain[1] >= 0.34 and stopPlain[3] - stopPlain[2] >= 0.34
+		and stopPair[2] - stopPair[1] >= 0.34 and stopPair[3] - stopPair[2] >= 0.34 and pairSched.settle >= 1.9,
+	string.format("일반 %.2f/%.2f 예고 %.2f/%.2f", stopPlain[2] - stopPlain[1], stopPlain[3] - stopPlain[2], stopPair[2] - stopPair[1], stopPair[3] - stopPair[2]))
+
+-- tiltAngle: 잠긴 슬롯이 늘 때마다 기울기(크기)가 단조 증가, 3번째에서 ≤ -10(반시계), 복귀 뒤 0
+local seq3 = { anglesPlain[1], anglesPlain[2], anglesPlain[3], anglesPlain[4], anglesPlain[5] }
+local mono = seq3[1] == 0 and seq3[5] == 0
+for k = 2, 4 do
+	mono = mono and seq3[k] ~= nil and seq3[k - 1] ~= nil and math.abs(seq3[k]) > math.abs(seq3[k - 1])
+end
+check("S3 tiltAngle: 0 → -4 → -8 → -12 단조 증가(크기) · 3번째에서 ≤ -10 · 복귀 뒤 0",
+	mono and seq3[4] <= -10 and #anglesPlain == 5, table.concat((function()
+		local t = {}
+		for _, a in ipairs(anglesPlain) do
+			t[#t + 1] = tostring(a)
+		end
+		return t
+	end)(), ","))
+
+-- 카드별 회전·y: 1번째 정지(n=1) / 3번째 정지(n=3) 순간, 그리고 복귀 지연·복귀 후
+Hud.cancelRoll(gui)
+Hud.playRoll(gui, payload)
+local guard = 0
+while gui.slotCards[1].spinning and guard < 400 do
+	GAME.step(0.01)
+	guard = guard + 1
+end
+local atFirst = snapshotTilt()
+check("S3b 1번 정지: 모든 카드 -4° · y = -(i-1)×8 · 추세선 표시", tiltIs(1, atFirst) and gui.trendLine.Visible == true)
+guard = 0
+while gui.slotCards[3].spinning and guard < 400 do
+	GAME.step(0.01)
+	guard = guard + 1
+end
+local atThird = snapshotTilt()
+local lineTilted = gui.trendLine.Rotation
+local gx = (gui.slotCards[3].baseX - gui.slotCards[1].baseX)
+check("S3c 3번 정지: 모든 카드 -12° · y = 0/-24/-48 · 추세선이 카드 1·3 중심을 오른쪽 위로 잇는다",
+	tiltIs(3, atThird) and lineTilted < 0 and approx(lineTilted, math.deg(math.atan(-48 / gx)), 0.01)
+		and approx(gui.trendLine.Size.Y.Offset, Config.Fx.RollTrendThickness, 0.0001) and gui.trendLine.ZIndex < (gui.slotCards[1].button.ZIndex or 1),
+	string.format("line=%.2f", lineTilted))
+GAME.step(Config.Fx.RollTiltReturnDelay - 0.01)
+local beforeReturn = tiltIs(3, snapshotTilt())
+GAME.step(0.02)
+local afterReturn = tiltIs(0, snapshotTilt())
+GAME.step(0.6 - Config.Fx.RollTiltReturnDelay - 0.01)
+local rows06 = snapshotTilt()
+local allZero = tiltIs(0, rows06) and gui.tiltAngle == 0 and gui.tiltN == 0
+check("S4 마지막 정지 +0.18초에 복귀 시작 · +0.6초에 모든 카드 회전 0 · y 0 · 추세선 수평",
+	beforeReturn and afterReturn and allZero and approx(gui.trendLine.Rotation, 0, 0.0001),
+	string.format("전=%s 후=%s 0.6초=%s line=%.3f", tostring(beforeReturn), tostring(afterReturn), tostring(allZero), gui.trendLine.Rotation))
+GAME.step(1.0)
+check("S4b 롤 종료(total) 뒤 추세선 숨김 · 슬롯 바 원복", gui.trendLine.Visible == false and gui.slotScale.Scale == 1)
+
+-- cancelRoll: 기울기 한창일 때 끊으면 회전·y·추세선·확대 전부 원복, 남은 콜백은 무효
+Hud.playRoll(gui, payload)
+guard = 0
+while gui.slotCards[2].spinning and guard < 400 do
+	GAME.step(0.01)
+	guard = guard + 1
+end
+local wasTilted = tiltIs(2, snapshotTilt()) and gui.slotScale.Scale > 1
+Hud.cancelRoll(gui)
+local cancelRows = snapshotTilt()
+check("S3d cancelRoll: 회전·y 0 · 추세선 수평·숨김 · 슬롯 바 1배 · tiltAngle 0",
+	wasTilted and tiltIs(0, cancelRows) and approx(gui.trendLine.Rotation, 0, 0.0001) and gui.trendLine.Visible == false
+		and gui.slotScale.Scale == 1 and gui.tiltAngle == 0 and gui.tiltN == 0)
+GAME.step(3.0)
+check("S3e cancelRoll 뒤 예약된 정지·복귀·원복 콜백은 기울기를 다시 만들지 않는다",
+	tiltIs(0, snapshotTilt()) and gui.trendLine.Visible == false and gui.slotScale.Scale == 1 and gui.slotCards[3].spinning == false)
+
+-- S5: 어떤 키트 이름도 잘리지 않는다(모든 화면 크기 + 긴 키캡 리바인드). 폭은 Hud.textWidth(헤드리스는 보수적 추정).
+local nameOk, nameDetail, nameCount = true, "", 0
+local function checkNames(vpName)
+	for i, c in ipairs(gui.slotCards) do
+		local reelW, reelH = c.reel.Size.X.Offset, c.reel.Size.Y.Offset
+		local function bad(why)
+			if nameOk then
+				nameDetail = string.format("%s slot%d %s (reelW=%d size=%d lines=%d)", vpName, i, why, reelW, c.nameSize or -1, c.nameLines or -1)
+			end
+			nameOk = false
+		end
+		if c.name.TextTruncate == Enum.TextTruncate.AtEnd or c.nameGhost.TextTruncate == Enum.TextTruncate.AtEnd then
+			bad("TextTruncate AtEnd")
+		end
+		if c.name.TextTruncate ~= Enum.TextTruncate.None or c.name.TextWrapped ~= true then
+			bad("줄바꿈 허용·말줄임 금지 아님")
+		end
+		if c.nameLines > 2 or reelH < c.nameLines * (c.nameSize + 3) - 0.01 then
+			bad("이름 칸 높이 부족")
+		end
+		for _, kitId in ipairs(KitTable.EnabledOrder) do
+			local kit = KitTable.get(kitId)
+			nameCount = nameCount + 1
+			if c.nameLines == 1 then
+				if Hud.textWidth(kit.short, c.nameSize) > reelW then
+					bad(kit.short .. " 한 줄 폭 초과")
+				end
+			else
+				-- 2줄: 단어 단위로 나눠 한 단어가 한 줄에 들어가거나, 한 단어가 더 넓으면 글자 단위 줄바꿈으로 두 줄 안에 들어가야 한다
+				local wordsFit = true
+				for word in string.gmatch(kit.short, "%S+") do
+					if Hud.textWidth(word, c.nameSize) > reelW then
+						wordsFit = false
+					end
+				end
+				if not wordsFit and Hud.textWidth(kit.short, c.nameSize) > reelW * 2 - c.nameSize then
+					bad(kit.short .. " 두 줄 폭 초과")
+				end
+			end
+			local skillName = kit.skill.short or kit.skill.name
+			if Hud.textWidth(skillName, c.skill.TextSize, Enum.Font.GothamBold) > c.skill.Size.X.Offset then
+				bad(skillName .. " 스킬 줄 폭 초과")
+			end
+		end
+		if c.skill.TextTruncate ~= Enum.TextTruncate.None or c.skill.TextWrapped ~= false then
+			bad("스킬 줄이 한 줄·말줄임 금지가 아님")
+		end
+		if c.nameSize < 9 or c.skill.TextSize < 8 then
+			bad("글자가 너무 작음")
+		end
+		-- 이름 칸 < 스킬 줄 < 등급 줄 세로 순서, 카드 안쪽
+		local cw, ch = c.button.Size.X.Offset, c.button.Size.Y.Offset
+		local reel, sk, rar = relBox(c.reel, cw, ch), relBox(c.skill, cw, ch), relBox(c.rarity, cw, ch)
+		if reel.b > sk.y + 0.01 or sk.b > rar.y + 0.01 or reel.y < 0 or sk.r > cw + 0.01 then
+			bad("이름·스킬·등급 줄이 겹치거나 카드 밖")
+		end
+	end
+end
+for _, vp in ipairs(viewports) do
+	G.GUI_INSET = vp.inset
+	G.SET_VIEWPORT(vp.w, vp.h)
+	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), vp.touch)
+	checkNames(vp.name)
+end
+for _, vp in ipairs(viewports) do
+	if not vp.touch then
+		G.GUI_INSET = vp.inset
+		G.SET_VIEWPORT(vp.w, vp.h)
+		Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), false)
+		Hud.setKeycaps(gui, { slot1 = "Right Shift", slot2 = "RightControl", slot3 = "Backspace" })
+		checkNames(vp.name .. " 긴 키캡")
+	end
+end
+Hud.setKeycaps(gui, { slot1 = "1", slot2 = "2", slot3 = "3" })
+check("S5 모든 키트 short·스킬 이름이 잘리지 않는다: 14개 화면 + 긴 키캡 PC · TextTruncate 없음 · 이름 칸/스킬/등급 세로 순서",
+	nameOk and nameCount >= #KitTable.EnabledOrder * 3 * #viewports, nameDetail .. " n=" .. nameCount)
+
+-- 카드에 실제로 들어간 글자: 롤이 끝나면 kit.short 전체 + 스킬 short name 한 줄
+G.GUI_INSET = 44
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
+Hud.playRoll(gui, payload)
+GAME.step(1.0)
+local midSkill = gui.slotCards[3].skill.Text -- 3번은 아직 도는 중: 스킬 줄 비어 있음
+GAME.step(3.0)
+local contentOk = true
+for i, c in ipairs(gui.slotCards) do
+	local kit = KitTable.get(payload.slots[i])
+	if c.name.Text ~= kit.short or c.skill.Text ~= (kit.skill.short or kit.skill.name) or c.skill.Text == "" then
+		contentOk = false
+	end
+end
+check("S5b 롤 종료 후 카드: 이름 = kit.short 전체 · 하단 한 줄 = 스킬 이름 · 도는 동안엔 스킬 줄 비움", contentOk and midSkill == "")
+
+-- S6: 롤 시작 시 슬롯 바 UIScale 확대(0.2초), 결과 확인 뒤 원복. 화면 밖으로 나가지 않게 상한.
+local scaleOk, scaleDetail = true, ""
+for _, vp in ipairs({ viewports[1], viewports[4], viewports[5], viewports[3] }) do
+	G.GUI_INSET = vp.inset
+	G.SET_VIEWPORT(vp.w, vp.h)
+	Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), vp.touch)
+	local before = rectOf(gui.slotBar)
+	local childPos = gui.slotCards[1].button.Position.X.Offset
+	Hud.playRoll(gui, payload)
+	local s = gui.slotScale.Scale
+	local after = rectOf(gui.slotBar) -- 레이아웃 좌표는 그대로여야 한다(재계산 금지)
+	local sw = before.w * s
+	local sch = Hud.barScaleFor(gui)
+	if not (approx(s, sch, 0.0001) and s >= 1 and s <= fx.RollBarScale + 0.0001 and sw <= vp.w + 0.01
+		and before.x == after.x and before.w == after.w and childPos == gui.slotCards[1].button.Position.X.Offset) then
+		scaleOk = false
+		scaleDetail = string.format("%s scale=%.3f bar=%.0f vp=%d", vp.name, s, before.w, vp.w)
+	end
+	if vp.w >= 1280 and not approx(s, fx.RollBarScale, 0.0001) then
+		scaleOk = false
+		scaleDetail = vp.name .. " 넓은 화면은 정확히 " .. fx.RollBarScale .. "배여야 함 (" .. s .. ")"
+	end
+	GAME.step(plainSched.total - 0.05)
+	local stillBig = gui.slotScale.Scale == s
+	GAME.step(0.2)
+	if not (stillBig and gui.slotScale.Scale == 1) then
+		scaleOk = false
+		scaleDetail = vp.name .. " 원복 시점 이상 scale=" .. gui.slotScale.Scale
+	end
+	GAME.step(1.0)
+end
+check("S6 슬롯 바 확대: 넓은 화면 1.55배 · 모든 화면에서 확대 폭 ≤ 화면 폭 · 레이아웃 좌표 불변 · total 뒤 1배 원복", scaleOk, scaleDetail)
+G.GUI_INSET = baseInset
+G.SET_VIEWPORT(390, 844)
+Hud.applyLayout(gui, Vector2.new(390, 844), true)
+Hud.cancelRoll(gui)
+GAME.step(1.0)
+
 -- 감속 정지 · 시너지 예고(맥박) · 빛줄기 · 취소 · 카드 안쪽 레이아웃 ------------------
 GAME.step(1.0)
 local card1, card2, card3 = gui.slotCards[1], gui.slotCards[2], gui.slotCards[3]
