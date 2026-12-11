@@ -475,7 +475,8 @@ check("U15 슬롯 카드에 키트 이름 표시", gui.slotCards[1].name.Text ==
 check("U16 키트 희귀도 색은 카드 안쪽 막대(프레임 색과 분리)",
 	colorEq(gui.slotCards[3].rarityBar.BackgroundColor3, KitTable.rarityColor("mythic"))
 		and colorEq(gui.slotCards[3].frameColor, gold))
-check("U16b 카드에 희귀도 확률 표기(%)", gui.slotCards[1].odds.Text == "44%" and gui.slotCards[3].odds.Text == "3%",
+check("U16b 하단 태그: 낮은 등급은 1 in N, Mythic 은 등급명", gui.slotCards[1].odds.Text == "1 in 2" and gui.slotCards[3].odds.Text == "MYTHIC"
+	and gui.slotCards[3].rarity.Text == "1 in 33" and gui.slotCards[1].oddsTag.Visible == true,
 	gui.slotCards[1].odds.Text .. " / " .. gui.slotCards[3].odds.Text)
 check("U17 활성 슬롯 표시(2번) · 스킬 쿨다운 4.2 → 5 표시",
 	gui.slotCards[2].active == true and gui.slotCards[1].active == false and gui.slotCards[2].cdText.Text == "5"
@@ -545,6 +546,37 @@ for _, card in ipairs(gui.slotCards) do
 end
 check("U28 펑 연출 종료 후 스케일 1·회전 0으로 안착(찌그러짐 없음)", scaleOk)
 check("U29 펀치 스케일이 1보다 크게 설정됨(손맛)", Config.Fx.RollPopScale > 1.1 and Config.Fx.RollStagger >= 0.15)
+
+-- 감속 정지 · 시너지 예고(맥박) · 빛줄기 ---------------------------------------
+GAME.step(1.0)
+local card3 = gui.slotCards[3]
+local pulsesBefore = card3.teasePulses
+Hud.playRoll(gui, payload)
+GAME.step(first + gap * 2 + 1.0)
+check("U29b 1·2번이 다르면 3번 예고 맥박 없음", card3.teasePulses == pulsesBefore)
+
+local lead = Config.Fx.RollTeaseLead
+local pairPayload = { slots = { "saw_fiend", "saw_fiend", "infinite_void" }, rarities = { "epic", "epic", "mythic" }, synergy = { kind = "pair", kitId = "saw_fiend" } }
+Hud.playRoll(gui, pairPayload)
+local stop3 = first + gap * 2
+GAME.step(stop3 - lead + 0.01)
+check("U29c 3번 정지 직전 첫 맥박 · 아직 도는 중", card3.teasePulses == pulsesBefore + 1 and card3.spinning == true)
+GAME.step(lead * 0.5)
+check("U29d 두 번째 맥박 · 3번은 정지 전", card3.teasePulses == pulsesBefore + 2 and card3.spinning == true)
+GAME.step(lead * 0.5 + 0.02)
+check("U29e 3번 정지: 확정 글자가 위에서 내려오며 감속(고스트 글자가 아래로 빠짐)",
+	card3.spinning == false and card3.nameGhost.Visible == true
+		and card3.name.Text == KitTable.get("infinite_void").short and card3.oddsTag.Visible == true)
+GAME.step(Config.Fx.RollDecelTime + 0.5)
+check("U29f 감속 종료 후 글자 y=0 · 고스트 숨김", card3.name.Position.Y.Offset == 0 and card3.nameGhost.Visible == false)
+GAME.step(1.0)
+
+Hud.slotBeam(gui, card3, KitTable.rarityColor("mythic"), "mythic")
+local beam = gui.slotBar:FindFirstChild("RollBeam")
+check("U29g Mythic 빛줄기: 슬롯 바 안에 생성 · 슬롯 높이 2.1배 이내", beam ~= nil and beam.Size.Y.Offset <= card3.button.Size.Y.Offset * 2.1 + 0.5)
+Hud.slotBeam(gui, card3, KitTable.rarityColor("rare"), "rare")
+GAME.step(Config.Fx.RollBeamTime + 0.2)
+check("U29h 빛줄기는 0.4초 뒤 정리 · Rare 이하는 생성 안 됨", gui.slotBar:FindFirstChild("RollBeam") == nil and Config.Fx.RollBeamTime <= 0.45)
 
 Hud.playRoll(gui, payload)
 GAME.step(first + 0.01)

@@ -554,140 +554,200 @@ local function keycap(parent, text, topRight)
 end
 
 ----------------------------------------------------------------- 슬롯 카드
+-- Sol's RNG 오마주: 반투명 다크 면 + 네 모서리 ┌ ┐ └ ┘ 브라켓 + 하단 라인.
+-- 하단 라인 중앙에 등급/확률 태그, 오른쪽 끝에 시너지(x2/x3) 태그가 선을 가로질러 걸친다.
+local SLOT_BG = Color3.fromRGB(11, 13, 18) -- #0B0D12
+local SLOT_BG_ALPHA, SLOT_BG_ALPHA_ACTIVE = 0.22, 0.1
+local REEL_H = 18
+
+-- 금빛 그라데이션(3번 슬롯). 성공하면 true: 대상 색은 흰색 바탕으로 둬야 이중 승산이 안 된다
+local function goldGradient(parent, rotation)
+	local ok = pcall(function()
+		local g = Instance.new("UIGradient")
+		g.Rotation = rotation
+		g.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 150)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 196, 28)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 222, 84)),
+		})
+		g.Parent = parent
+	end)
+	return ok
+end
+
 local function buildSlotCard(bar, index, M)
 	local frameColor = Hud.SLOT_FRAME_COLORS[index]
+	local gold = index == 3
 	local button = Instance.new("TextButton")
 	button.Name = "slotBtn" .. index
 	button.AnchorPoint = Vector2.new(0.5, 0.5)
 	button.Size = UDim2.fromOffset(M.cardW, M.cardH)
 	button.Position = UDim2.fromOffset(4 + (index - 1) * (M.cardW + M.cardGap) + M.cardW / 2, 4 + M.cardH / 2)
-	button.BackgroundColor3 = Color3.fromRGB(24, 28, 40)
+	button.BackgroundColor3 = SLOT_BG
+	button.BackgroundTransparency = SLOT_BG_ALPHA
 	button.BorderSizePixel = 0
 	button.AutoButtonColor = false
 	button.Text = ""
 	button.ClipsDescendants = false
 	button.Parent = bar
-	corner(button, 10)
+	corner(button, 3)
 
-	local body = frame(button, {
-		Name = "Body",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.fromRGB(30, 34, 48),
-		BackgroundTransparency = 0.06,
-	})
-	corner(body, 9)
-	vGradient(body, Color3.fromRGB(46, 52, 72), Color3.fromRGB(18, 21, 32))
-
-	local sheen = frame(button, {
-		Name = "Sheen",
-		Size = UDim2.new(1, 0, 0.42, 0),
-		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-		BackgroundTransparency = 0.9,
-	})
-	corner(sheen, 9)
-	pcall(function()
-		local g = Instance.new("UIGradient")
-		g.Rotation = 90
-		g.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.72),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		g.Parent = sheen
-	end)
-
-	bevel(button, 6)
-
-	-- 프레임(자리 색) + 금빛은 세로 그라데이션으로 금속 느낌
-	local frameStroke = stroke(button, 3, frameColor)
+	-- 면을 꽉 채우는 테두리 대신 아주 옅은 헤어라인만 둔다(코너 브라켓이 주인공)
+	local frameStroke = stroke(button, 1, frameColor)
 	frameStroke.Name = "Frame"
-	if index == 3 then
-		local ok, gradient = pcall(function()
-			local g = Instance.new("UIGradient")
-			g.Rotation = 90
-			g.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 150)),
-				ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 196, 28)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 222, 84)),
-			})
-			g.Parent = frameStroke
-			return g
-		end)
-		if ok and gradient then
-			frameStroke.Color = Color3.new(1, 1, 1)
+	frameStroke.Transparency = 0.72
+	local strokeBase = frameColor
+	if gold and goldGradient(frameStroke, 90) then
+		strokeBase = Color3.new(1, 1, 1)
+		frameStroke.Color = strokeBase
+	end
+	local partBase = gold and Color3.new(1, 1, 1) or frameColor
+
+	-- 코너 브라켓 4개(가로·세로 팔 2개씩)
+	local arm = clamp(math.floor(M.cardH * 0.26), 8, 15)
+	local th = 2
+	local brackets = {}
+	local function bracketPart(name, ax, ay, w, h)
+		local part = frame(button, {
+			Name = name,
+			AnchorPoint = Vector2.new(ax, ay),
+			Position = UDim2.new(ax, ax == 0 and -1 or 1, ay, ay == 0 and -1 or 1),
+			Size = UDim2.fromOffset(w, h),
+			BackgroundColor3 = partBase,
+		})
+		if gold then
+			goldGradient(part, 90)
 		end
+		brackets[#brackets + 1] = part
+	end
+	bracketPart("BrTLh", 0, 0, arm, th)
+	bracketPart("BrTLv", 0, 0, th, arm)
+	bracketPart("BrTRh", 1, 0, arm, th)
+	bracketPart("BrTRv", 1, 0, th, arm)
+	bracketPart("BrBLh", 0, 1, arm, th)
+	bracketPart("BrBLv", 0, 1, th, arm)
+	bracketPart("BrBRh", 1, 1, arm, th)
+	bracketPart("BrBRv", 1, 1, th, arm)
+
+	-- 하단 라인(슬롯 색). 태그가 이 선 위에 걸친다
+	local bottomLine = frame(button, {
+		Name = "BottomLine",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 0, 1, 0),
+		Size = UDim2.new(1, 0, 0, 2),
+		BackgroundColor3 = partBase,
+		BackgroundTransparency = 0.55,
+	})
+	if gold then
+		goldGradient(bottomLine, 0)
 	end
 
-	local inner = frame(button, {
-		Name = "Inner",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.new(1, -8, 1, -8),
-		BackgroundTransparency = 1,
-	})
-	corner(inner, 6)
-	local innerStroke = stroke(inner, 1, frameColor)
-	innerStroke.Transparency = 0.6
-
-	-- 활성 슬롯 표시: 위/아래 코너 브래킷
+	-- 활성 슬롯: 윗변 가운데 라인(브라켓 사이)
 	local activeTop = frame(button, {
 		Name = "ActiveTop",
-		Size = UDim2.new(1, -14, 0, 3),
-		Position = UDim2.new(0, 7, 0, -2),
-		BackgroundColor3 = COLORS.paper,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Size = UDim2.new(1, -(arm * 2 + 6), 0, 2),
+		Position = UDim2.new(0.5, 0, 0, 0),
+		BackgroundColor3 = partBase,
 		Visible = false,
 	})
-	corner(activeTop, 2)
-	local activeBottom = frame(button, {
-		Name = "ActiveBottom",
-		Size = UDim2.new(1, -14, 0, 3),
-		Position = UDim2.new(0, 7, 1, -1),
-		BackgroundColor3 = COLORS.paper,
-		Visible = false,
-	})
-	corner(activeBottom, 2)
+	if gold then
+		goldGradient(activeTop, 0)
+	end
 
 	local keyPill = keycap(button, tostring(index), false)
 
-	local name = textLabel(button, {
-		Name = "KitName",
-		Size = UDim2.new(1, -50, 0, 17),
-		Position = UDim2.fromOffset(8, 20),
-		TextSize = 14,
-		Font = Enum.Font.FredokaOne,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "—",
+	-- 이름 릴: 클립된 창 안에서 글자가 위→아래로 스쳐 간다(Hud.step / 정지 시 감속 트윈)
+	local reel = frame(button, {
+		Name = "Reel",
+		Position = UDim2.fromOffset(8, 19),
+		Size = UDim2.new(1, -50, 0, REEL_H),
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
 	})
-	name.TextStrokeTransparency = 0.55
+	local function reelLabel(labelName)
+		local label = textLabel(reel, {
+			Name = labelName,
+			Size = UDim2.fromScale(1, 1),
+			Position = UDim2.fromOffset(0, 0),
+			TextSize = 14,
+			Font = Enum.Font.FredokaOne,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "—",
+		})
+		label.TextStrokeTransparency = 0.55
+		return label
+	end
+	local name = reelLabel("KitName")
+	local nameGhost = reelLabel("KitNameGhost")
+	nameGhost.Visible = false
 
 	local rarity = textLabel(button, {
 		Name = "Rarity",
-		Size = UDim2.new(1, -16, 0, 10),
-		Position = UDim2.new(0, 8, 1, -19),
+		Size = UDim2.new(1, -16, 0, 9),
+		Position = UDim2.new(0, 8, 1, -23),
 		TextSize = 9,
 		TextColor3 = COLORS.steel,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = "",
 	})
 
-	local odds = textLabel(button, {
-		Name = "Odds",
-		AnchorPoint = Vector2.new(1, 0),
-		Size = UDim2.fromOffset(52, 10),
-		Position = UDim2.new(1, -7, 1, -19),
-		TextSize = 9,
-		TextColor3 = Color3.fromRGB(150, 158, 178),
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Text = "",
-	})
-
 	local rarityBar = frame(button, {
 		Name = "RarityBar",
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -4),
-		Size = UDim2.new(1, -16, 0, 4),
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 8, 1, -12),
+		Size = UDim2.fromOffset(22, 2),
 		BackgroundColor3 = COLORS.steel,
 	})
-	corner(rarityBar, 2)
+
+	-- 하단 선 중앙에 걸친 등급·확률 태그
+	local tagW = clamp(M.cardW - 20, 44, 96)
+	local oddsTag = frame(button, {
+		Name = "OddsTag",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 1, 0),
+		Size = UDim2.fromOffset(tagW, 13),
+		BackgroundColor3 = SLOT_BG,
+		BackgroundTransparency = 0,
+		Visible = false,
+		ZIndex = 3,
+	})
+	corner(oddsTag, 2)
+	local tagStroke = stroke(oddsTag, 1, frameColor)
+	tagStroke.Transparency = 0.35
+	if gold and goldGradient(tagStroke, 90) then
+		tagStroke.Color = Color3.new(1, 1, 1)
+	end
+	local odds = textLabel(oddsTag, {
+		Name = "Odds",
+		Size = UDim2.fromScale(1, 1),
+		TextSize = 9,
+		TextColor3 = Color3.fromRGB(150, 158, 178),
+		Text = "",
+		ZIndex = 4,
+	})
+
+	-- 시너지 태그: 하단 선 오른쪽 끝에 걸친다
+	local synPill = frame(button, {
+		Name = "SynergyPill",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -5, 1, 0),
+		Size = UDim2.fromOffset(26, 14),
+		BackgroundColor3 = COLORS.gold,
+		Visible = false,
+		ZIndex = 5,
+	})
+	corner(synPill, 3)
+	local syn = textLabel(synPill, {
+		Name = "Synergy",
+		Size = UDim2.fromScale(1, 1),
+		TextSize = 10,
+		Font = Enum.Font.FredokaOne,
+		TextColor3 = COLORS.ink,
+		Text = "",
+		Visible = true,
+		ZIndex = 6,
+	})
 
 	local cd = frame(button, {
 		Name = "Cooldown",
@@ -697,7 +757,7 @@ local function buildSlotCard(bar, index, M)
 		BackgroundColor3 = Color3.fromRGB(0, 0, 0),
 		BackgroundTransparency = 0.45,
 	})
-	corner(cd, 9)
+	corner(cd, 3)
 
 	local cdLabel = textLabel(button, {
 		Name = "CdText",
@@ -711,55 +771,42 @@ local function buildSlotCard(bar, index, M)
 	})
 	cdLabel.TextStrokeTransparency = 0.4
 
-	-- 시너지 배지: x2 / x3 (금색 필)
-	local synPill = frame(button, {
-		Name = "SynergyPill",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -5, 0, 4),
-		Size = UDim2.fromOffset(26, 14),
-		BackgroundColor3 = COLORS.gold,
-		Visible = false,
-	})
-	corner(synPill, 5)
-	local syn = textLabel(synPill, {
-		Name = "Synergy",
-		Size = UDim2.fromScale(1, 1),
-		TextSize = 10,
-		Font = Enum.Font.FredokaOne,
-		TextColor3 = COLORS.ink,
-		Text = "",
-		Visible = true,
-	})
-
 	local flash = frame(button, {
 		Name = "Flash",
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
 		BackgroundTransparency = 1,
 	})
-	corner(flash, 10)
+	corner(flash, 3)
 
 	local scale = Instance.new("UIScale")
 	scale.Scale = 1
 	scale.Parent = button
 	pressFeel(button, scale)
 
-	-- 키캡 자리(x2 배지)와 숫자 키캡이 겹치지 않게: 시너지가 뜨면 숫자 키캡을 숨긴다
 	return {
 		index = index,
 		button = button,
-		body = body,
-		sheen = sheen,
+		body = button,
 		frameStroke = frameStroke,
 		stroke = frameStroke,
-		innerStroke = innerStroke,
+		strokeBase = strokeBase,
+		partBase = partBase,
+		brackets = brackets,
+		bottomLine = bottomLine,
 		activeTop = activeTop,
-		activeBottom = activeBottom,
 		keycap = keyPill,
 		scale = scale,
+		reel = reel,
 		name = name,
+		nameGhost = nameGhost,
+		reelPos = 0,
+		reelH = REEL_H,
 		rarity = rarity,
 		odds = odds,
+		oddsTag = oddsTag,
+		tagW = tagW,
+		cardW = M.cardW,
 		rarityBar = rarityBar,
 		cooldown = cd,
 		cdText = cdLabel,
@@ -770,7 +817,32 @@ local function buildSlotCard(bar, index, M)
 		spinning = false,
 		active = false,
 		kitId = nil,
+		teasePulses = 0,
 	}
+end
+
+-- 등급/확률 태그 문구. 빈 문자열이면 태그를 숨긴다
+local function setOdds(card, text, color)
+	card.odds.Text = text
+	if color then
+		card.odds.TextColor3 = color
+	end
+	card.oddsTag.Visible = text ~= ""
+end
+
+-- 시너지 태그가 켜지면 등급 태그는 왼쪽으로 비켜 선 위에서 겹치지 않게 한다
+local function setSynergy(card, mark)
+	card.synergy.Text = mark
+	card.synergyPill.Visible = mark ~= ""
+	if mark ~= "" then
+		card.oddsTag.AnchorPoint = Vector2.new(0, 0.5)
+		card.oddsTag.Position = UDim2.new(0, 6, 1, 0)
+		card.oddsTag.Size = UDim2.fromOffset(math.max(30, math.min(card.tagW, card.cardW - 12 - 30)), 13)
+	else
+		card.oddsTag.AnchorPoint = Vector2.new(0.5, 0.5)
+		card.oddsTag.Position = UDim2.new(0.5, 0, 1, 0)
+		card.oddsTag.Size = UDim2.fromOffset(card.tagW, 13)
+	end
 end
 
 local function setCardContent(card, kitId, rarityId)
@@ -780,7 +852,7 @@ local function setCardContent(card, kitId, rarityId)
 		card.name.Text = "—"
 		card.name.TextColor3 = COLORS.paper
 		card.rarity.Text = ""
-		card.odds.Text = ""
+		setOdds(card, "")
 		card.rarityBar.BackgroundColor3 = Color3.fromRGB(80, 86, 104)
 		return
 	end
@@ -788,25 +860,41 @@ local function setCardContent(card, kitId, rarityId)
 	local color = KitTable.rarityColor(rid)
 	card.name.Text = kit.short
 	card.name.TextColor3 = color
-	card.rarity.Text = KitTable.Rarities[rid].label
-	card.rarity.TextColor3 = color
 	card.rarityBar.BackgroundColor3 = color
 	local weight = Config.SlotRoll.Weights[rid]
-	if weight and weight > 0 then
-		-- 뽑기 표기: 이 슬롯 자리에 그 희귀도가 나올 확률(단일 슬롯 기준)
-		card.odds.Text = string.format("%d%%", weight)
+	-- 뽑기 표기: 이 슬롯 자리에 그 희귀도가 나올 확률(단일 슬롯 기준) "1 in N"
+	local oneIn = (weight and weight > 0) and string.format("1 in %d", math.floor(100 / weight + 0.5)) or ""
+	local label = KitTable.Rarities[rid].label
+	if rid == "epic" or rid == "mythic" then
+		-- 상위 등급은 선 위 태그에 등급명을, 카드 안쪽에 확률을 둔다
+		setOdds(card, label, color)
+		card.rarity.Text = oneIn
 	else
-		card.odds.Text = ""
+		setOdds(card, oneIn, color)
+		card.rarity.Text = label
 	end
+	card.rarity.TextColor3 = color
+end
+
+-- 테두리 평상시 값(활성 슬롯은 더 또렷하게)
+local function restState(card)
+	if card.active then
+		return 2, 0.35, 0, 0
+	end
+	return 1, 0.72, 0.25, 0.55
 end
 
 local function setCardActive(card, active)
 	card.active = active
-	card.frameStroke.Thickness = active and 4 or 3
-	card.innerStroke.Transparency = active and 0.15 or 0.6
-	card.body.BackgroundColor3 = active and Color3.fromRGB(48, 54, 76) or Color3.fromRGB(30, 34, 48)
+	local thick, strokeAlpha, partAlpha, lineAlpha = restState(card)
+	card.frameStroke.Thickness = thick
+	card.frameStroke.Transparency = strokeAlpha
+	for _, part in ipairs(card.brackets) do
+		part.BackgroundTransparency = partAlpha
+	end
+	card.bottomLine.BackgroundTransparency = lineAlpha
+	card.body.BackgroundTransparency = active and SLOT_BG_ALPHA_ACTIVE or SLOT_BG_ALPHA
 	card.activeTop.Visible = active
-	card.activeBottom.Visible = active
 end
 
 ----------------------------------------------------------------- 액션 버튼
@@ -1451,8 +1539,7 @@ function Hud.update(refs, state)
 			if synergy.kind and kitId and kitId == synergy.kitId then
 				mark = synergy.kind == "triple" and "x3" or "x2"
 			end
-			card.synergy.Text = mark
-			card.synergyPill.Visible = mark ~= ""
+			setSynergy(card, mark)
 			card.keycap.Visible = refs.keycapsOn ~= false and mark == ""
 		end
 		setCardActive(card, i == me.activeSlot)
@@ -1592,17 +1679,38 @@ local function sparkle(refs, card, color, rarityId)
 	end
 end
 
+-- 테두리 번쩍: 브라켓·하단 라인·헤어라인이 color 로 튀었다가 평상시 색으로 돌아온다(맥박/당첨 공용)
+local function borderFlash(card, color, peak, dur)
+	local thick, strokeAlpha, partAlpha, lineAlpha = restState(card)
+	local info = TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	card.frameStroke.Color = color
+	card.frameStroke.Thickness = peak
+	card.frameStroke.Transparency = 0
+	TweenService:Create(card.frameStroke, info, {
+		Thickness = thick,
+		Transparency = strokeAlpha,
+		Color = card.strokeBase,
+	}):Play()
+	for _, part in ipairs(card.brackets) do
+		part.BackgroundColor3 = color
+		part.BackgroundTransparency = 0
+		TweenService:Create(part, info, { BackgroundColor3 = card.partBase, BackgroundTransparency = partAlpha }):Play()
+	end
+	card.bottomLine.BackgroundColor3 = color
+	card.bottomLine.BackgroundTransparency = 0
+	TweenService:Create(card.bottomLine, info, { BackgroundColor3 = card.partBase, BackgroundTransparency = lineAlpha }):Play()
+end
+
 -- 카드 한 장이 "펑": 작게 시작 → 크게 튀어나옴 → 바운스로 안착(+ 기울기 흔들림, 흰 플래시, 충격 링)
 local function popCard(refs, card, color, token, rarityId)
 	local big = Config.Fx.RollPopScale
 	card.scale.Scale = 0.55
 	card.button.Rotation = (card.index % 2 == 0) and -7 or 7
-	card.frameStroke.Thickness = 8
-	card.frameStroke.Color = color
 	card.flash.BackgroundTransparency = rarityId == "mythic" and 0.05 or 0.3
 	TweenService:Create(card.scale, TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		Scale = big,
 	}):Play()
+	borderFlash(card, color, 4, 0.34)
 	burst(refs, card, color)
 	sparkle(refs, card, color, rarityId)
 	task.delay(0.09, function()
@@ -1618,11 +1726,60 @@ local function popCard(refs, card, color, token, rarityId)
 		TweenService:Create(card.flash, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			BackgroundTransparency = 1,
 		}):Play()
-		TweenService:Create(card.frameStroke, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Thickness = card.active and 4 or 3,
-			Color = card.frameColor,
-		}):Play()
 	end)
+end
+
+-- 3번 슬롯 시너지 예고: 테두리가 두 번 맥박처럼 번쩍인다(3번이 멈추기 직전)
+function Hud.synergyTease(refs, card, color, token)
+	if not refs or not card or (token and refs.rollToken ~= token) or not card.spinning then
+		return
+	end
+	card.teasePulses = (card.teasePulses or 0) + 1
+	borderFlash(card, color:Lerp(Color3.new(1, 1, 1), 0.45), 5, 0.17)
+end
+
+-- Epic/Mythic 당첨: 슬롯 주변에만 0.4초 빛줄기(세로 한 줄, 슬롯 바 높이 안팎). 전투 시야는 가리지 않는다.
+function Hud.slotBeam(refs, card, color, rarityId)
+	if not refs or not card or not refs.slotBar or (rarityId ~= "epic" and rarityId ~= "mythic") then
+		return
+	end
+	local dur = Config.Fx.RollBeamTime
+	local cx, cy = card.button.Position.X.Offset, card.button.Position.Y.Offset
+	local h = card.button.Size.Y.Offset
+	local function shaft(widthRatio, tint, alpha, name)
+		local beam = Instance.new("Frame")
+		beam.Name = name
+		beam.AnchorPoint = Vector2.new(0.5, 0.5)
+		beam.Position = UDim2.fromOffset(cx, cy)
+		beam.Size = UDim2.fromOffset(card.cardW * widthRatio, h * 1.7)
+		beam.BackgroundColor3 = tint
+		beam.BackgroundTransparency = alpha
+		beam.BorderSizePixel = 0
+		beam.ZIndex = 20
+		beam.Parent = refs.slotBar
+		pcall(function()
+			-- 위아래 끝이 사라지는 빛줄기
+			local g = Instance.new("UIGradient")
+			g.Rotation = 90
+			g.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.5, 0),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			g.Parent = beam
+		end)
+		TweenService:Create(beam, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = UDim2.fromOffset(card.cardW * widthRatio * 0.3, h * 2.1),
+			BackgroundTransparency = 1,
+		}):Play()
+		task.delay(dur + 0.06, function()
+			beam:Destroy()
+		end)
+	end
+	shaft(0.62, color, 0.35, "RollBeam")
+	if rarityId == "mythic" then
+		shaft(0.2, Color3.new(1, 1, 1), 0.15, "RollBeamCore")
+	end
 end
 
 -- 서버 slot_roll 알림: 3장이 함께 돌다가 왼쪽부터 차례로 멈춘다.
@@ -1632,19 +1789,29 @@ function Hud.playRoll(refs, payload)
 	end
 	refs.rollToken = (refs.rollToken or 0) + 1
 	local token = refs.rollToken
+	local order = KitTable.EnabledOrder
 	for _, card in ipairs(refs.slotCards) do
 		card.spinning = true
 		card.cooldown.Size = UDim2.fromScale(1, 0)
 		card.cdText.Text = ""
-		card.synergyPill.Visible = false
-		card.synergy.Text = ""
+		setSynergy(card, "")
 		card.keycap.Visible = refs.keycapsOn ~= false
-		card.odds.Text = ""
+		setOdds(card, "")
 		card.rarityBar.BackgroundColor3 = Color3.fromRGB(120, 126, 146)
 		card.rarity.Text = ""
+		-- 릴 초기화: 현재 글자가 y=0, 들어올 글자는 위(-H)에서 내려온다
+		card.reelStop = (card.reelStop or 0) + 1
+		card.reelPos = 0
+		card.name.Position = UDim2.fromOffset(0, 0)
+		card.nameGhost.Position = UDim2.fromOffset(0, -card.reelH)
+		local kit = KitTable.get(order[((card.index * 3) % #order) + 1])
+		card.nameGhost.Text = kit and kit.short or "—"
+		card.nameGhost.TextColor3 = kit and KitTable.rarityColor(kit.rarity) or COLORS.paper
+		card.nameGhost.Visible = true
 	end
 	local first = Config.Fx.RollFirstStop
 	local gap = Config.Fx.RollStagger
+	local count = #refs.slotCards
 	for i, card in ipairs(refs.slotCards) do
 		task.delay(first + (i - 1) * gap, function()
 			if refs.rollToken ~= token then
@@ -1652,46 +1819,83 @@ function Hud.playRoll(refs, payload)
 			end
 			local kitId = payload.slots[i]
 			local rarityId = payload.rarities and payload.rarities[i] or nil
+			-- 감속 정지: 지금 보이는 글자는 아래로 빠지고, 확정 글자가 위에서 Quad Out 으로 내려와 선다
+			local prevText, prevColor = card.name.Text, card.name.TextColor3
+			local curY = clamp(card.name.Position.Y.Offset, 0, card.reelH)
 			card.spinning = false
 			setCardContent(card, kitId, rarityId)
+			local H = card.reelH
+			local stopId = (card.reelStop or 0) + 1
+			card.reelStop = stopId
+			card.nameGhost.Text = prevText
+			card.nameGhost.TextColor3 = prevColor
+			card.nameGhost.Position = UDim2.fromOffset(0, curY)
+			card.nameGhost.Visible = true
+			card.name.Position = UDim2.fromOffset(0, curY - H)
+			local decel = TweenInfo.new(Config.Fx.RollDecelTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			TweenService:Create(card.name, decel, { Position = UDim2.fromOffset(0, 0) }):Play()
+			TweenService:Create(card.nameGhost, decel, { Position = UDim2.fromOffset(0, H) }):Play()
+			task.delay(Config.Fx.RollDecelTime + 0.04, function()
+				if card.reelStop == stopId then
+					card.nameGhost.Visible = false
+					card.name.Position = UDim2.fromOffset(0, 0)
+				end
+			end)
 			local synergy = payload.synergy or {}
 			if synergy.kind and kitId == synergy.kitId then
-				card.synergy.Text = synergy.kind == "triple" and "x3" or "x2"
-				card.synergyPill.Visible = true
+				setSynergy(card, synergy.kind == "triple" and "x3" or "x2")
 				card.keycap.Visible = false
 			end
 			popCard(refs, card, KitTable.rarityColor(rarityId), token, rarityId)
 		end)
 	end
+
+	-- 1·2번이 같은 작품이면 마지막 슬롯이 멈추기 직전에 테두리 맥박 두 번
+	local s1, s2 = payload.slots[1], payload.slots[2]
+	if s1 and s1 == s2 and count >= 3 then
+		local lead = Config.Fx.RollTeaseLead
+		local lastCard = refs.slotCards[count]
+		local pairKit = KitTable.get(s1)
+		local color = KitTable.rarityColor((payload.rarities and payload.rarities[1]) or (pairKit and pairKit.rarity))
+		local at = math.max(0, first + (count - 1) * gap - lead)
+		for beat = 0, 1 do
+			task.delay(at + beat * lead * 0.5, function()
+				Hud.synergyTease(refs, lastCard, color, token)
+			end)
+		end
+	end
 end
 
--- 매 프레임: 도는 중인 카드 글자 교체 + 활성 카드·궁극기 준비 글로우
+-- 매 프레임: 도는 중인 카드 글자 세로 스크롤(위→아래) + 활성 카드·궁극기 준비 글로우
 function Hud.step(refs, dt)
 	if not refs or not refs.slotCards then
 		return
 	end
-	refs.spinClock = (refs.spinClock or 0) + dt
 	refs.glowClock = (refs.glowClock or 0) + dt
 	if refs.ultButton and refs.ultReady then
 		local pulse = 0.5 + 0.5 * math.sin(refs.glowClock * 6)
 		refs.ultButton.ring.Thickness = 3 + pulse * 2
 	end
-	if refs.spinClock < 0.05 then
-		return
-	end
-	refs.spinClock = 0
 	local order = KitTable.EnabledOrder
 	for _, card in ipairs(refs.slotCards) do
 		if card.spinning then
-			refs.spinIndex = ((refs.spinIndex or 0) % #order) + 1
-			local kit = KitTable.get(order[(refs.spinIndex + card.index) % #order + 1])
-			if kit then
-				card.name.Text = kit.short
-				card.name.TextColor3 = KitTable.rarityColor(kit.rarity)
-				-- 도는 동안: 희귀도 바가 지나가는 키트 색으로 번쩍이고 카드가 좌우로 달달 떤다
-				card.rarityBar.BackgroundColor3 = KitTable.rarityColor(kit.rarity)
-				card.button.Rotation = (refs.spinIndex % 2 == 0) and 2.5 or -2.5
+			local H = card.reelH
+			card.reelPos = card.reelPos + H * Config.Fx.RollScrollSpeed * dt
+			if card.reelPos >= H then
+				-- 한 칸 지남: 내려온 글자가 현재 글자가 되고, 위에서 다음 글자가 들어온다
+				card.reelPos = card.reelPos % H
+				card.name.Text = card.nameGhost.Text
+				card.name.TextColor3 = card.nameGhost.TextColor3
+				refs.spinIndex = ((refs.spinIndex or 0) % #order) + 1
+				local kit = KitTable.get(order[(refs.spinIndex + card.index) % #order + 1])
+				if kit then
+					card.nameGhost.Text = kit.short
+					card.nameGhost.TextColor3 = KitTable.rarityColor(kit.rarity)
+					card.rarityBar.BackgroundColor3 = KitTable.rarityColor(kit.rarity)
+				end
 			end
+			card.name.Position = UDim2.fromOffset(0, card.reelPos)
+			card.nameGhost.Position = UDim2.fromOffset(0, card.reelPos - H)
 		end
 	end
 end

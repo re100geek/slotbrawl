@@ -274,6 +274,12 @@ Config.Fx = {
 	RollFirstStop = 0.45,
 	RollStagger = 0.22,
 	RollPopScale = 1.38,
+	-- 롤 글자 릴: 초당 스쳐 가는 칸 수 / 정지 시 Quad Out 감속 시간 / 3번 슬롯 시너지 예고(멈추기 전 맥박 구간) /
+	-- Epic·Mythic 빛줄기 수명(전투 시야를 가리지 않게 슬롯 바 주변에만)
+	RollScrollSpeed = 16,
+	RollDecelTime = 0.3,
+	RollTeaseLead = 0.34,
+	RollBeamTime = 0.4,
 	-- 베기 리본(스윙 궤적) 수명, 궁 임팩트 홀드, 파편/스파크 상한, 관전자 감쇠 거리
 	SwingLife = 0.22,
 	ImpactHold = 0.14,

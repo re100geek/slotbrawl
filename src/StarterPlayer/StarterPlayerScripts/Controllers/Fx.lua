@@ -1348,8 +1348,26 @@ function Fx.new(refs)
 				task.delay(Config.Fx.RollFirstStop + (i - 1) * Config.Fx.RollStagger, function()
 					if refs.rollToken == token then
 						self.sfx("slotStop", nil, 1, 0.9 + 0.12 * i)
+						-- Epic/Mythic 가 멈춘 슬롯 주변에만 짧은 빛줄기
+						local rarityId = payload.rarities and payload.rarities[i] or nil
+						local card = refs.slotCards and refs.slotCards[i]
+						if card and (rarityId == "epic" or rarityId == "mythic") then
+							Hud.slotBeam(refs, card, KitTable.rarityColor(rarityId), rarityId)
+						end
 					end
 				end)
+			end
+			-- 1·2번이 같은 작품이면 3번이 멈추기 직전 낮은 맥박음 두 번(Hud 가 테두리를 번쩍인다)
+			if payload.slots and payload.slots[1] ~= nil and payload.slots[1] == payload.slots[2] then
+				local lead = Config.Fx.RollTeaseLead
+				local last = Config.Fx.RollFirstStop + (Config.SlotRoll.SlotCount - 1) * Config.Fx.RollStagger
+				for beat = 0, 1 do
+					task.delay(math.max(0, last - lead) + beat * lead * 0.5, function()
+						if refs.rollToken == token then
+							self.sfx("slotSpin", nil, 0.6, 0.7 + 0.25 * beat)
+						end
+					end)
+				end
 			end
 			task.delay(settle, function()
 				-- 그 사이 새 롤이 시작됐으면 이전 롤의 배너·플래시는 버린다
