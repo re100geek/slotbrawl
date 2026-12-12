@@ -234,6 +234,10 @@ function CombatService.ko(victim, killer, reason)
 		kind = "ko",
 		victim = victim.id,
 		killer = killer and killer.id or nil,
+		-- 킬캠(KILLED BY): 이름·키트·위치는 서버가 정해 보낸다(클라이언트는 표시만)
+		killerName = killer and killer.name or nil,
+		killerKit = killer and kitIdOf(killer) or nil,
+		killerPosition = killer and vec(Roster.position(killer)) or nil,
 		reason = reason or "hit",
 		position = vec(Roster.position(victim)),
 	})

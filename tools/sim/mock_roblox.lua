@@ -1200,6 +1200,33 @@ TweenService.Create = function(_, target, _, goals)
 	}
 end
 
+-- TextService:GetTextSize 모형: 글자 폭 = 크기 x 0.62(대문자 위주 FredokaOne 를 보수적으로 어림), 줄 높이 = 크기.
+-- 단어 단위로 줄바꿈하고, 한 단어가 폭보다 길면 그대로 넘친 폭을 돌려준다(오버플로 검출용).
+local TextService = getService("TextService")
+G.TEXT_CHAR_W = 0.62
+function G.MEASURE_TEXT(text, size, width)
+	local cw = size * G.TEXT_CHAR_W
+	local lines, cur, maxW = 1, 0, 0
+	for word in tostring(text):gmatch("%S+") do
+		local ww = #word * cw
+		local need = (cur == 0) and ww or (cur + cw + ww)
+		if cur > 0 and need > width then
+			lines = lines + 1
+			cur = ww
+		else
+			cur = need
+		end
+		if cur > maxW then
+			maxW = cur
+		end
+	end
+	return maxW, lines * size, lines
+end
+TextService.GetTextSize = function(_, text, size, _, bounds)
+	local w, h = G.MEASURE_TEXT(text, size, bounds and bounds.X or 1e9)
+	return Vector2.new(w, h)
+end
+
 local GuiService = getService("GuiService")
 GuiService.GetGuiInset = function() return Vector2.new(0, G.GUI_INSET) end
 local UserInputService = getService("UserInputService")

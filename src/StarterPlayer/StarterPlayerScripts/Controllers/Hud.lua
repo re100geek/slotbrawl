@@ -1,65 +1,61 @@
 --[[
-	SLOTBRAWL · HUD (V3 "TSB 벤치마크" 레이아웃, 모바일 우선)
+	SLOTBRAWL · HUD (V4 "캐주얼" 개편, 모바일 우선)
 
-	배치 원칙 (실화면에서 잘림/가림이 나온 뒤 다시 짠 규칙)
+	시각 언어 (레퍼런스: 두꺼운 외곽선 + 아래로 눌린 그림자의 캐주얼 모바일 게임 UI)
+	  · 외곽선 2px(잉크) + 10px 라운드 + 아래 2px 오프셋 그림자. 버튼은 누르면 얼굴이 2px 내려앉는다.
+	  · 팔레트 5색만: 잉크 / 종이 / 금 / 빨강 / 청록. 폰트는 FredokaOne 하나.
+	  · 모든 수치(기준 해상도·safe rect·카드·버튼 비율·피드백 시간)는 Config.Hud 에 있다.
+
+	배치 원칙
 	  1) ScreenGui.IgnoreGuiInset = false → 로블록스 상단바(≡ · 채팅) 아래에서 시작한다.
-	     상단 여백은 GuiService:GetGuiInset() 을 한 번 더 더해, 상단바가 커지는 기기에서도 가려지지 않는다.
-	  2) 모든 좌표는 화면 실측(w,h)에서 계산한다(절대 픽셀 고정 금지).
-	     → 360x640 · 390x844 · 844x390 · 1280x720 · 1920x1080 어디서도 화면 밖으로 나가지 않는다.
-	  3) 터치 기기에서는 우하단 로블록스 점프 버튼 자리(140x140)를 UI 가 침범하지 않는다.
-	  4) 겹침 0 을 테스트(client_check.lua)가 실제 사각형으로 검사한다.
+	  2) 기준 해상도 4단(1920x1080 / 1280x720 / 850x480 / 640x360)을 보간한다. 슬롯 카드는 128x72 아래로 줄이지 않고,
+	     좁은 화면은 롤 중 슬롯 바를 1.55배 확대해 읽게 한다(Hud.setRollZoom).
+	  3) safe rect: 상단 8% · 하단 6% · 좌우 4%. statusPanel / rollTimer / koChip / slotBar 는 서로 8px 이상 띄운다.
+	  4) 행동 버튼 5개는 지름 = 화면 높이의 12%(최소 44px). 터치에서는 점프 버튼 자리(140x140)를 침범하지 않는다.
+	  5) 겹침·밖으로 나감·글자 넘침 0 을 client_check.lua 가 실제 사각형·글자 크기로 검사한다.
 
 	구성
-	  상단 한 줄 : 상태(HP·ULT) | ROLL 타이머 | KO/STREAK  ← 항상 같은 y, 왼쪽→오른쪽 순서
-	  그 아래    : 3슬롯 카드 바(가운데) + 배너/리스폰/콤보 문구
-	  하단       : 데스크톱·가로 = 가운데 스킬 핫바(키캡 배지)
-	               세로       = 오른쪽 아래 2열 클러스터(엄지 반경, 점프 버튼 회피)
-
-	키 설정/입력 감지
-	  ⚙ 버튼(왼쪽, 슬롯 바 아래 줄) → PC 조작키 패널(리바인드 · 기본값 초기화 · 입력 UI 자동/PC/모바일 수동 전환).
-	  입력 UI 는 UserInputService:GetLastInputType() 으로 자동 판별한다: 키보드/마우스를 쓰면 PC 하단 핫바(+키캡),
-	  터치를 쓰면 모바일 우하단 버튼. 터치스크린 노트북·작은 스튜디오 창에서도 마지막 입력 기준으로 바뀐다.
-	순위표: 우상단(KO 칩 아래) 상위 5명 + 내 순위 한 줄. 공간이 없으면 접고 KO 칩 안의 "#순위 / 인원"만 보인다.
-
-	강조: 키캡 배지 · 쿨다운 베일/바늘 · 궁극기 차오름 · 희귀도 프레임 글로우 · x2/x3 시너지 배지
+	  상단 한 줄 : 상태(HP·ULT) | ROLL 타이머 | KO/STREAK
+	  그 아래    : 슬롯 카드 바(가운데) + 배너/리스폰/콤보 문구
+	  하단       : 데스크톱 = 가운데 한 줄 핫바(키캡 배지) / 터치 = 점프 버튼 옆(가로)·위(세로) 3+2 도크
+	  피드백     : 히트마커(내 타격) · 피격 방향 호 · 스킬명 · 킬캠(KILLED BY)
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
+local TextService = game:GetService("TextService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local KitTable = require(Shared:WaitForChild("KitTable"))
 
 local Hud = {}
 
-local COLORS = {
-	ink = Color3.fromRGB(20, 22, 30),
-	ink2 = Color3.fromRGB(34, 38, 50),
-	paper = Color3.fromRGB(255, 248, 232),
-	cream = Color3.fromRGB(255, 232, 190),
-	turquoise = Color3.fromRGB(64, 214, 196),
-	turquoiseDark = Color3.fromRGB(24, 132, 122),
-	red = Color3.fromRGB(236, 78, 92),
-	redDark = Color3.fromRGB(150, 36, 50),
-	blue = Color3.fromRGB(88, 176, 255),
-	blueDark = Color3.fromRGB(40, 96, 168),
-	yellow = Color3.fromRGB(255, 208, 84),
-	gold = Color3.fromRGB(255, 226, 128),
-	panel = Color3.fromRGB(32, 36, 48),
-	green = Color3.fromRGB(96, 220, 120),
-	steel = Color3.fromRGB(186, 194, 210),
-}
-Hud.COLORS = COLORS
+local C = Config.Hud
+local OUT, RAD, SHD = C.Outline, C.Radius, C.Shadow
+local FONT = Enum.Font.FredokaOne
 
--- 슬롯 프레임 색: 1번 흰색 / 2번 파란색 / 3번 금빛 노랑 (자리 색. 희귀도는 카드 안쪽 색)
-Hud.SLOT_FRAME_COLORS = {
-	Color3.fromRGB(246, 248, 252),
-	Color3.fromRGB(64, 148, 255),
-	Color3.fromRGB(255, 200, 40),
+-- 팔레트 5색. 아래 별칭은 옛 이름이 가리키던 색을 이 5색 중 하나로 모은 것이다(새 색을 만들지 않는다).
+local COLORS = {
+	ink = Color3.fromRGB(26, 24, 38),
+	paper = Color3.fromRGB(255, 246, 224),
+	gold = Color3.fromRGB(255, 196, 56),
+	red = Color3.fromRGB(232, 66, 78),
+	teal = Color3.fromRGB(38, 196, 176),
 }
-Hud.SLOT_FRAME_NAMES = { "white", "blue", "gold" }
+COLORS.ink2, COLORS.panel = COLORS.ink, COLORS.ink
+COLORS.cream, COLORS.steel = COLORS.paper, COLORS.paper
+COLORS.yellow = COLORS.gold
+COLORS.turquoise, COLORS.turquoiseDark = COLORS.teal, COLORS.teal
+COLORS.green, COLORS.blue, COLORS.blueDark = COLORS.teal, COLORS.teal, COLORS.teal
+COLORS.redDark = COLORS.red
+Hud.COLORS = COLORS
+Hud.PALETTE = { COLORS.ink, COLORS.paper, COLORS.gold, COLORS.red, COLORS.teal }
+
+-- 슬롯 번호 키캡 색: 1번 종이 / 2번 청록 / 3번 금
+Hud.SLOT_FRAME_COLORS = { COLORS.paper, COLORS.teal, COLORS.gold }
+Hud.SLOT_FRAME_NAMES = { "paper", "teal", "gold" }
 
 -- 키캡: 데스크톱 키보드 표기(모바일에서도 같은 배지를 보여 조작을 학습시킨다)
 Hud.KEYCAPS = {
@@ -80,46 +76,37 @@ end
 
 local function corner(parent, radius)
 	local ui = Instance.new("UICorner")
-	ui.CornerRadius = UDim.new(0, radius or 10)
+	ui.CornerRadius = UDim.new(0, radius or RAD)
+	ui.Parent = parent
+	return ui
+end
+
+local function circle(parent)
+	local ui = Instance.new("UICorner")
+	ui.CornerRadius = UDim.new(0.5, 0)
 	ui.Parent = parent
 	return ui
 end
 
 local function stroke(parent, thickness, color, mode)
 	local ui = Instance.new("UIStroke")
-	ui.Thickness = thickness or 2
+	ui.Thickness = thickness or OUT
 	ui.Color = color or COLORS.ink
 	ui.ApplyStrokeMode = mode or Enum.ApplyStrokeMode.Border
 	ui.Parent = parent
 	return ui
 end
 
-local function vGradient(parent, top, bottom, rotation)
-	local ok, g = pcall(function()
-		local grad = Instance.new("UIGradient")
-		grad.Rotation = rotation or 90
-		grad.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, top),
-			ColorSequenceKeypoint.new(1, bottom),
-		})
-		grad.Parent = parent
-		return grad
-	end)
-	if ok then
-		return g
-	end
-	return nil
-end
-
+-- 말줄임(…) 없음. 글자는 항상 Hud.fitSize 로 상자 안에 맞춘다.
 local function textLabel(parent, props)
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
 	label.BorderSizePixel = 0
-	label.Font = Enum.Font.GothamBold
-	label.TextColor3 = COLORS.paper
+	label.Font = FONT
+	label.TextColor3 = COLORS.ink
 	label.TextXAlignment = Enum.TextXAlignment.Center
 	label.TextYAlignment = Enum.TextYAlignment.Center
-	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.TextTruncate = Enum.TextTruncate.None
 	label.Text = ""
 	apply(label, props)
 	label.Parent = parent
@@ -129,15 +116,89 @@ end
 local function frame(parent, props)
 	local obj = Instance.new("Frame")
 	obj.BorderSizePixel = 0
-	obj.BackgroundColor3 = COLORS.panel
+	obj.BackgroundColor3 = COLORS.paper
 	apply(obj, props)
 	obj.Parent = parent
 	return obj
 end
 
--- 누름/호버 반응: 버튼이 실제로 반응한다는 느낌을 준다(연출만, 판정 없음)
+-- 대비(WCAG): 확률 글자와 카드 바탕 검사에 쓴다
+local function channel(v)
+	if v <= 0.03928 then
+		return v / 12.92
+	end
+	return ((v + 0.055) / 1.055) ^ 2.4
+end
+function Hud.luminance(color)
+	return 0.2126 * channel(color.R) + 0.7152 * channel(color.G) + 0.0722 * channel(color.B)
+end
+function Hud.contrast(a, b)
+	local la, lb = Hud.luminance(a), Hud.luminance(b)
+	if la < lb then
+		la, lb = lb, la
+	end
+	return (la + 0.05) / (lb + 0.05)
+end
+
+-- 글자 크기 측정: 실기기는 TextService, 실패하면 보수적 어림(헤드리스 하네스는 자체 모형을 쓴다)
+local function measureText(text, size, width)
+	local ok, v = pcall(function()
+		return TextService:GetTextSize(text, size, FONT, Vector2.new(width or 100000, 100000))
+	end)
+	if ok and v then
+		return v.X, v.Y
+	end
+	return #text * size * 0.62, size
+end
+Hud.measureText = measureText
+
+-- texts 가 전부 (maxW x maxH, 최대 maxLines 줄) 안에 들어가는 가장 큰 크기. minSize 에서도 넘치면 (minSize, false).
+local function fitSize(texts, maxSize, minSize, maxW, maxH, maxLines)
+	maxLines = maxLines or 1
+	for size = maxSize, minSize, -1 do
+		local ok = true
+		for _, text in ipairs(texts) do
+			local w, h = measureText(text, size, maxW)
+			if w > maxW + 0.5 or h > math.min(maxH, size * maxLines) + 0.5 then
+				ok = false
+				break
+			end
+		end
+		if ok then
+			return size, true
+		end
+	end
+	return minSize, false
+end
+Hud.fitSize = fitSize
+
+-- 같은 글자·같은 상자면 다시 재지 않는다(상태 갱신마다 부르는 라벨용)
+local fitCache = setmetatable({}, { __mode = "k" })
+local function setFitText(label, candidates, maxSize, minSize, maxW, maxH, maxLines)
+	if type(candidates) == "string" then
+		candidates = { candidates }
+	end
+	local key = table.concat(candidates, "\1") .. "|" .. maxSize .. "|" .. minSize .. "|" .. maxW .. "|" .. maxH
+	if fitCache[label] == key then
+		return
+	end
+	fitCache[label] = key
+	-- 앞쪽 후보가 minSize 에서도 안 들어가면 다음(더 짧은) 후보로 넘어간다
+	local chosen, size = candidates[#candidates], minSize
+	for i, text in ipairs(candidates) do
+		local s, ok = fitSize({ text }, maxSize, minSize, maxW, maxH, maxLines)
+		if ok or i == #candidates then
+			chosen, size = text, s
+			break
+		end
+	end
+	label.Text = chosen
+	label.TextSize = size
+end
+Hud.setFitText = setFitText
+
+-- 누름/호버 반응(설정 패널 버튼 등 보조 버튼용)
 local function pressFeel(button, existingScale)
-	-- UIScale 은 한 오브젝트에 하나만 두는 게 안전하다(카드의 롤 팝 스케일을 그대로 쓴다)
 	local scale = existingScale
 	if not scale then
 		scale = Instance.new("UIScale")
@@ -165,39 +226,117 @@ local function pressFeel(button, existingScale)
 			tweenTo(1, 0.12, Enum.EasingStyle.Back)
 		end)
 	end)
-	pcall(function()
-		button.MouseEnter:Connect(function()
-			tweenTo(1.05, 0.1)
-		end)
-		button.MouseLeave:Connect(function()
-			tweenTo(1, 0.1)
-		end)
-	end)
 	return scale
 end
 
--- 베벨: 위쪽 밝은 띠 + 아래쪽 어두운 띠로 "떠 있는 판" 느낌을 만든다.
--- (자식 그림자를 ZIndex 로 뒤에 두는 방식은 부모 배경에 가려질 수 있어 쓰지 않는다)
-local function bevel(parent, radius, topAlpha, bottomAlpha)
-	local top = frame(parent, {
-		Name = "BevelTop",
-		Size = UDim2.new(1, -10, 0, 3),
-		Position = UDim2.new(0, 5, 0, 3),
-		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-		BackgroundTransparency = topAlpha or 0.62,
-	})
-	corner(top, radius or 3)
-	local bottom = frame(parent, {
-		Name = "BevelBottom",
-		AnchorPoint = Vector2.new(0, 1),
-		Size = UDim2.new(1, -10, 0, 3),
-		Position = UDim2.new(0, 5, 1, -3),
-		BackgroundColor3 = Color3.fromRGB(0, 0, 0),
-		BackgroundTransparency = bottomAlpha or 0.7,
-	})
-	corner(bottom, radius or 3)
-	return top, bottom
+-- 눌림 2px: 얼굴(Face)이 PressDepth 만큼 내려앉고 그림자는 그대로다(그림자 두께가 그만큼 줄어 "눌린" 느낌)
+Hud.pressed = setmetatable({}, { __mode = "k" }) -- button -> true(누르는 중)
+local function pressDepth(button, face)
+	local function set(down)
+		face.Position = UDim2.fromOffset(0, down and C.PressDepth or 0)
+		Hud.pressed[button] = down or nil
+	end
+	pcall(function()
+		button.InputBegan:Connect(function(input)
+			local ok, isPress = pcall(function()
+				return input.UserInputType == Enum.UserInputType.MouseButton1
+					or input.UserInputType == Enum.UserInputType.Touch
+			end)
+			if ok and isPress then
+				set(true)
+			end
+		end)
+		button.InputEnded:Connect(function()
+			set(false)
+		end)
+		button.MouseLeave:Connect(function()
+			set(false)
+		end)
+	end)
 end
+
+-- 그림자 + 얼굴 + 외곽선 한 벌. 눌러지는 버튼이면 투명 TextButton 위에 얹는다(입력은 button 이 받는다).
+-- radius: 숫자(px) 또는 "circle"
+local function plate(parent, name, fill, radius, asButton)
+	local holder
+	if asButton then
+		holder = Instance.new("TextButton")
+		holder.AutoButtonColor = false
+		holder.Text = ""
+		holder.BorderSizePixel = 0
+		holder.BackgroundTransparency = 1
+		holder.Name = name
+		holder.Parent = parent
+	else
+		holder = frame(parent, { Name = name, BackgroundTransparency = 1 })
+	end
+	local shadow = frame(holder, {
+		Name = "Shadow", Position = UDim2.fromOffset(0, SHD), Size = UDim2.fromScale(1, 1), BackgroundColor3 = COLORS.ink,
+	})
+	local face = frame(holder, { Name = "Face", Size = UDim2.fromScale(1, 1), BackgroundColor3 = fill or COLORS.paper })
+	local faceStroke
+	for _, part in ipairs({ shadow, face }) do
+		if radius == "circle" then
+			circle(part)
+		else
+			corner(part, radius or RAD)
+		end
+		local line = stroke(part, OUT, COLORS.ink)
+		if part == face then
+			faceStroke = line
+		end
+	end
+	if asButton then
+		pressDepth(holder, face)
+	end
+	return holder, face, shadow, faceStroke
+end
+
+-- 방사형 게이지: 반원 두 장(오른쪽·왼쪽)을 클립하고 안쪽 원의 그라데이션을 돌려 부채꼴을 만든다.
+-- set(ratio) 은 12시에서 시계 방향으로 ratio(0~1)만큼 채운다.
+local function makeRadial(parent, name, color, alpha, z)
+	local holder = frame(parent, {
+		Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, ZIndex = z or 2,
+	})
+	local halves = {}
+	for _, spec in ipairs({ { "Right", true }, { "Left", false } }) do
+		local clip = frame(holder, {
+			Name = spec[1], ClipsDescendants = true, BackgroundTransparency = 1,
+			Size = UDim2.fromScale(0.5, 1), Position = UDim2.fromScale(spec[2] and 0.5 or 0, 0), ZIndex = z or 2,
+		})
+		local disc = frame(clip, {
+			Name = "Disc", BackgroundColor3 = color, BackgroundTransparency = alpha or 0,
+			Size = UDim2.fromScale(2, 1), Position = UDim2.fromScale(spec[2] and -1 or 0, 0), ZIndex = z or 2,
+		})
+		circle(disc)
+		local grad
+		pcall(function()
+			grad = Instance.new("UIGradient")
+			grad.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0),
+				NumberSequenceKeypoint.new(0.5, 0),
+				NumberSequenceKeypoint.new(0.501, 1),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			grad.Parent = disc
+		end)
+		halves[#halves + 1] = { grad = grad, right = spec[2] }
+	end
+	local radial = { holder = holder, ratio = 0 }
+	function radial.set(ratio)
+		ratio = math.clamp(ratio or 0, 0, 1)
+		radial.ratio = ratio
+		holder.Visible = ratio > 0.001
+		local angle = ratio * 360
+		for _, half in ipairs(halves) do
+			if half.grad then
+				half.grad.Rotation = half.right and math.clamp(angle, 0, 180) or math.clamp(angle, 180, 360)
+			end
+		end
+	end
+	return radial
+end
+
 
 local function place(inst, anchorX, anchorY, px, py, w, h)
 	inst.AnchorPoint = Vector2.new(anchorX, anchorY)
@@ -290,46 +429,57 @@ end
 
 ----------------------------------------------------------------- 레이아웃 계산
 -- 화면 크기·입력 방식에서 모든 사각형을 계산한다. 테스트는 이 값을 그대로 검사한다.
---   desktop  : 비터치. 창 크기에 비례해 스케일되는 하단 중앙 핫바 + 키캡 배지
---   compact  : 터치 가로. 우하단 점프 버튼(140x140) 둘레를 감싸는 엄지 부채꼴 · 키캡 숨김
---   portrait : 터치 세로. 점프 버튼 위쪽 2열 클러스터 · 슬롯 폭 자동 축소 · 키캡 숨김
-local JUMP = 140 -- 로블록스 모바일 점프 버튼 자리(우하단 정사각형)
-local ARC_STEP = math.rad(22.5)
+--   desktop  : 비터치. 하단 가운데 한 줄 핫바 + 키캡 배지
+--   compact  : 터치 가로. 점프 버튼(140x140) 왼쪽에 3+2 도크 · 키캡 숨김
+--   portrait : 터치 세로. 점프 버튼 위쪽 3+2 도크 · 슬롯 카드가 안 들어가면 2+1 로 쌓는다
+local JUMP = C.JumpReserve
 
-local function arcOrder()
-	-- 엄지가 가장 쉽게 닿는 순서: 점프 바로 왼쪽부터 위쪽으로
-	return { "attackButton", "dashButton", "skillButton", "guardButton", "ultButton" }
+local function round(v)
+	return math.floor(v + 0.5)
 end
 
--- 부채꼴: 중심은 점프 버튼 중심. θ=0 은 왼쪽, θ=90° 는 위쪽.
-local function buildArc(M, f)
-	local big, small = math.floor(56 * f + 0.5), math.floor(50 * f + 0.5)
-	local sizes = { big, small, small, small, small }
-	local need = 0
-	for i = 1, 4 do
-		-- 정사각형끼리라 대각선 방향에서는 중심 거리가 더 필요하다(축 방향 간격 기준)
-		local mid = (i - 0.5) * ARC_STEP
-		local axis = math.max(math.abs(math.sin(mid)), math.abs(math.cos(mid)))
-		local gap = math.max(sizes[i], sizes[i + 1]) + 6
-		need = math.max(need, gap / (axis * 2 * math.sin(ARC_STEP / 2)))
+local function lerp(a, b, t)
+	return a + (b - a) * t
+end
+
+-- ref(= min(w * 9 / 16, h)) 에 대응하는 (패널 배율, 카드 가로, 카드 세로). 범위 밖은 양 끝 값.
+local function tierAt(ref)
+	local tiers = C.Tiers
+	local first, last = tiers[1], tiers[#tiers]
+	if ref >= first.h then
+		return first.s, first.card[1], first.card[2]
 	end
-	local half = JUMP / 2
-	local R = math.max(need, half + big / 2 + 10)
-	local cx, cy = half, half -- 오른쪽/아래쪽 기준 거리
-	local rects, items = {}, {}
-	for i, key in ipairs(arcOrder()) do
-		local theta = (i - 1) * ARC_STEP
-		local fromRight = cx + R * math.cos(theta)
-		local fromBottom = cy + R * math.sin(theta)
-		local size = sizes[i]
-		items[i] = { key = key, size = size, fromRight = fromRight, fromBottom = fromBottom }
-		rects[i] = { x = M.w - fromRight - size / 2, y = M.h - fromBottom - size / 2, w = size, h = size }
+	if ref <= last.h then
+		return last.s, last.card[1], last.card[2]
 	end
-	local topEdge = math.huge
-	for _, r in ipairs(rects) do
-		topEdge = math.min(topEdge, r.y)
+	for i = 1, #tiers - 1 do
+		local a, b = tiers[i], tiers[i + 1]
+		if ref <= a.h and ref >= b.h then
+			local t = (ref - b.h) / (a.h - b.h)
+			return lerp(b.s, a.s, t), lerp(b.card[1], a.card[1], t), lerp(b.card[2], a.card[2], t)
+		end
 	end
-	return items, rects, topEdge, small
+	return last.s, last.card[1], last.card[2]
+end
+Hud.tierAt = tierAt
+
+-- 두 사각형 사이 거리(겹치면 음수): 가로·세로 중 더 벌어진 쪽
+function Hud.rectGap(a, b)
+	return math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), a.y - (b.y + b.h), b.y - (a.y + a.h))
+end
+
+local DESKTOP_ORDER = { "dashButton", "guardButton", "attackButton", "skillButton", "ultButton" }
+-- 도크: 오른쪽 아래(엄지 자리)부터 아래 줄 ATK·DASH·BLOCK, 윗줄 SKILL·ULT
+local DOCK_ORDER = { "attackButton", "dashButton", "guardButton", "skillButton", "ultButton" }
+
+local function dockRects(D, gap, xr, yb)
+	local rects = {}
+	for i, key in ipairs(DOCK_ORDER) do
+		local row = (i <= 3) and 0 or 1
+		local col = (i <= 3) and (i - 1) or (i - 4)
+		rects[key] = { x = xr - D - col * (D + gap), y = yb - D - row * (D + gap), w = D, h = D }
+	end
+	return rects
 end
 
 function Hud.metrics(viewport, touch)
@@ -345,179 +495,151 @@ function Hud.metrics(viewport, touch)
 
 	-- IgnoreGuiInset=false 라 HUD 영역은 상단바 아래부터다
 	local availH = math.max(160, h - Hud.topInset())
-
 	local mode = "desktop"
 	if touch then
 		mode = (h > w) and "portrait" or "compact"
 	end
-
-	local M = { mode = mode, w = w, h = availH, rawH = h, touch = touch, keycaps = not touch }
-
+	local s, tcw, tch = tierAt(math.min(w * 9 / 16, h))
+	local M = { mode = mode, w = w, h = availH, rawH = h, touch = touch, keycaps = not touch, scale = s }
 	local function sc(v)
-		return math.floor(v * M.scale + 0.5)
+		return round(v * s)
 	end
 
-	if mode == "desktop" then
-		M.scale = clamp(math.min(w / 1280, availH / 700), 0.75, 1.6)
-		M.side, M.top, M.bottom = sc(14), sc(14), sc(14)
-		M.statusH, M.timerH, M.koH = sc(68), sc(68), sc(68)
-		M.statusW, M.koW = sc(224), sc(152)
-		M.cardW, M.cardH, M.cardGap = sc(150), sc(64), sc(6)
-		M.btn, M.btnSmall, M.btnGap = sc(84), sc(66), sc(10)
-		M.bannerH = sc(44)
-		M.slotGapY = sc(8)
-	elseif mode == "portrait" then
-		M.scale = 1
-		M.side, M.top, M.bottom = 10, 12, 12
-		M.statusH, M.timerH, M.koH = 56, 56, 56
-		M.statusW, M.koW = 142, 90
-		M.cardH, M.cardGap = 56, 6
-		M.btnGap = 8
-		M.bannerH = 38
-		M.slotGapY = 6
-		M.cardW = 116
-	else
-		-- 세로 여유가 커도 부채꼴이 화면 가운데 문구 영역을 잠식하지 않도록 폭으로도 제한
-		M.scale = clamp(math.min(availH / 346, (w / 2 - 60) / 250), 0.9, 1.3)
-		M.side, M.top, M.bottom = 10, 10, 8
-		M.statusH, M.timerH, M.koH = sc(48), sc(48), sc(48)
-		M.statusW, M.koW = sc(156), sc(110)
-		M.cardW, M.cardH, M.cardGap = sc(100), sc(50), 5
-		M.btnGap = 7
-		M.bannerH = sc(30)
-		M.slotGapY = 6
-	end
-
-	-- 상단바가 GetGuiInset 보다 크면 그만큼 더 내린다(ROLL 타이머 잘림 방지)
+	-- safe rect(HUD 영역 기준 비율). 상단바가 GetGuiInset 보다 크면 그만큼 더 내린다.
 	M.extraTop = Hud.topbarExtra()
-	M.top = M.top + M.extraTop
+	local sx = round(w * C.Safe.side)
+	M.safe = {
+		x0 = sx,
+		x1 = w - sx,
+		y0 = round(availH * C.Safe.top) + M.extraTop,
+		y1 = availH - round(availH * C.Safe.bottom),
+	}
+	M.side, M.top, M.bottom = sx, M.safe.y0, availH - M.safe.y1
+	-- 요소 사이 간격 = 보이는 여백(Gap) + 외곽선·그림자가 번지는 만큼
+	M.pad = C.Gap + OUT + SHD
+	M.gapX = M.pad
+	local safeW = M.safe.x1 - M.safe.x0
 
-	-- 슬롯 폭 자동 축소: 3장 + 바 패딩이 화면 안에 들어오게
-	local fitCard = math.floor((w - M.side * 2 - 8 - M.cardGap * 2) / 3)
-	M.cardW = clamp(math.min(M.cardW, fitCard), 64, 400)
-
-	-- 상단 한 줄: 상태 | 타이머 | KO (가운데는 남는 폭을 쓰되 최대 170*scale)
-	local gapX = (mode == "desktop") and sc(8) or ((mode == "compact") and 6 or 8)
-	M.gapX = gapX
-	local timerMax = math.floor(170 * M.scale)
-	local timerW = w - M.side * 2 - M.statusW - M.koW - gapX * 2
-	if timerW < 78 then
-		M.statusW = math.max(112, M.statusW - (78 - timerW))
-		timerW = w - M.side * 2 - M.statusW - M.koW - gapX * 2
+	-- 상단 한 줄: 상태 | 타이머 | KO
+	M.topH = math.max(C.TopMinH, sc(C.TopH))
+	M.statusH, M.timerH, M.koH = M.topH, M.topH, M.topH
+	M.statusW = math.max(C.StatusMinW, sc(C.StatusW))
+	M.koW = math.max(C.KoMinW, sc(C.KoW))
+	local between = safeW - M.statusW - M.koW - M.pad * 2
+	if between < C.TimerMinW then
+		M.statusW = math.max(C.StatusMinW, M.statusW - (C.TimerMinW - between))
+		between = safeW - M.statusW - M.koW - M.pad * 2
 	end
-	M.timerW = clamp(math.floor(timerW), 74, timerMax)
-	-- 정중앙에 둘 수 있으면 중앙, 상태·KO 칩에 닿으면 둘 사이 가운데로
-	local leftEdge = M.side + M.statusW + M.gapX
-	local rightEdge = w - M.side - M.koW - M.gapX
+	M.timerW = clamp(math.floor(between), C.TimerMinW, math.max(C.TimerMinW, sc(C.TimerW)))
+	local leftEdge = M.safe.x0 + M.statusW + M.pad
+	local rightEdge = M.safe.x1 - M.koW - M.pad
 	if w / 2 - M.timerW / 2 >= leftEdge and w / 2 + M.timerW / 2 <= rightEdge then
 		M.timerX = w / 2
 	else
 		M.timerX = (leftEdge + rightEdge) / 2
 	end
+	M.topY = M.safe.y0
+	M.topBottom = M.topY + M.topH
 
-	-- 상단 한 줄 y, 슬롯 바 아래로 이어지는 세로 흐름
-	M.topY = M.top
-	M.slotY = M.topY + M.statusH + M.slotGapY
-	M.slotBarW = M.cardW * 3 + M.cardGap * 2 + 8
-	M.slotBarH = M.cardH + 8
-	M.bannerY = M.slotY + M.slotBarH + 6
+	-- 슬롯 바: 카드는 128x72 아래로 줄이지 않는다. 한 줄이 안전 폭에 안 들어가면 2+1 로 쌓는다.
+	local count = Config.SlotRoll.SlotCount
+	local cw = math.max(C.CardMin[1], round(tcw))
+	local ch = math.max(C.CardMin[2], round(tch))
+	M.cardW, M.cardH, M.cardGap = cw, ch, C.CardGap
+	local rowW = count * cw + (count - 1) * M.cardGap
+	M.slotCols = (rowW <= safeW) and count or 2
+	M.slotRows = math.ceil(count / M.slotCols)
+	M.slotBarW = M.slotCols * cw + (M.slotCols - 1) * M.cardGap
+	M.slotBarH = M.slotRows * ch + (M.slotRows - 1) * M.cardGap
+	M.cardPos = {}
+	for i = 1, count do
+		local col = (i - 1) % M.slotCols
+		local row = math.floor((i - 1) / M.slotCols)
+		local x = col * (cw + M.cardGap)
+		-- 마지막 줄에 한 장만 남으면 가운데에 둔다
+		if row == M.slotRows - 1 and i == count and col == 0 and M.slotCols > 1 and (count % M.slotCols) == 1 then
+			x = (M.slotBarW - cw) / 2
+		end
+		M.cardPos[i] = { x = x, y = row * (ch + M.cardGap) }
+	end
+	M.slotY = M.topBottom + M.pad
+	-- 롤 확대: 슬롯 바 전체를 RollZoom 배(화면 폭 안으로 제한). 위로 커지는 만큼 rollTimer 를 올려 8px 간격을 지킨다.
+	M.rollZoom = math.max(1, math.min(C.RollZoom, (w - 12) / M.slotBarW))
+	M.rollLift = math.min(math.ceil(M.slotBarH * (M.rollZoom - 1) / 2), M.topY)
+
+	-- 슬롯 바 아래 가운데 흐름(배너 · 리스폰 문구 · 콤보)
+	M.bannerH = math.max(C.BannerMinH, sc(C.BannerH))
+	M.bannerY = M.slotY + M.slotBarH + M.pad
+	M.centerH, M.comboH = C.CenterH, C.ComboH
 	M.centerY = M.bannerY + M.bannerH + 4
-	M.comboY = M.centerY + 30
-	M.flowBottom = M.comboY + 26
+	M.comboY = M.centerY + M.centerH + 4
+	M.flowBottom = M.comboY + M.comboH
 
-	-- 하단 액션
-	M.buttons = {} -- key -> { size, fromRight, fromBottom } (오른쪽·아래 기준 중심 거리)
-	M.btnRects = {} -- 중앙 흐름 문구가 피해야 할 버튼 사각형(HUD 좌표)
+	-- 행동 버튼 5개: 지름 = 화면 높이 x BtnRatio (최소 BtnMin)
+	local gap = math.max(C.BtnGap, sc(10))
+	local D = math.max(C.BtnMin, round(h * C.BtnRatio))
+	M.buttons = {}
 	if mode == "desktop" then
-		-- 가운데 핫바. 창이 좁으면 버튼을 더 줄여 폭에 맞춘다.
-		local function rowWidth(btn, small, gap)
-			return small * 2 + btn * 3 + gap * 4
+		if 5 * D + 4 * gap > safeW then
+			D = math.max(C.BtnMin, math.floor((safeW - 4 * gap) / 5))
 		end
-		local avail = w - M.side * 2
-		if rowWidth(M.btn, M.btnSmall, M.btnGap) > avail then
-			local k = avail / rowWidth(M.btn, M.btnSmall, M.btnGap)
-			M.btn = math.max(44, math.floor(M.btn * k))
-			M.btnSmall = math.max(44, math.floor(M.btnSmall * k))
-			M.btnGap = math.max(4, math.floor(M.btnGap * k))
+		local x = round((w - (5 * D + 4 * gap)) / 2)
+		for _, key in ipairs(DESKTOP_ORDER) do
+			M.buttons[key] = { x = x, y = M.safe.y1 - D, w = D, h = D }
+			x = x + D + gap
 		end
-		M.rowW = rowWidth(M.btn, M.btnSmall, M.btnGap)
-		M.rowH = M.btn
-	elseif mode == "portrait" then
-		-- 점프 버튼 바로 위 2열 클러스터. 위쪽은 중앙 흐름 문구 아래까지만.
-		local avail = availH - (JUMP + 8) - (M.flowBottom + 8)
-		local b = clamp(math.floor((avail - M.btnGap * 2 + 8) / 3), 50, 76)
-		local bs = b - 6
-		M.btn, M.btnSmall = b, bs
-		local gap = M.btnGap
-		local col0 = M.side + b / 2 -- 오른쪽 열 중심(오른쪽 기준)
-		local col1 = M.side + b + gap + b / 2
-		local row1 = JUMP + 8 + b / 2
-		local row2 = JUMP + 8 + b + gap + bs / 2
-		local row3 = JUMP + 8 + b + gap + bs + gap + (bs + 4) / 2
-		M.buttons.attackButton = { size = b, fromRight = col0, fromBottom = row1 }
-		M.buttons.skillButton = { size = b - 4, fromRight = col1 - 2, fromBottom = row1 }
-		M.buttons.dashButton = { size = bs, fromRight = col0 - (b - bs) / 2, fromBottom = row2 }
-		M.buttons.guardButton = { size = bs, fromRight = col1 - (b - bs) / 2, fromBottom = row2 }
-		M.buttons.ultButton = { size = bs + 4, fromRight = col0 - (b - bs - 4) / 2, fromBottom = row3 }
-		M.clusterW = b * 2 + gap
-		M.clusterH = row3 + (bs + 4) / 2 - JUMP
+	elseif mode == "compact" then
+		M.buttons = dockRects(D, gap, math.min(M.safe.x1, w - JUMP - gap), M.safe.y1)
 	else
-		-- 터치 가로: 부채꼴. 위쪽 KO 칩과 겹치면 버튼을 줄인다(최소 44).
-		local f = M.scale
-		local items, rects, topEdge, small = buildArc(M, f)
-		local limit = M.topY + M.koH + 6
-		while topEdge < limit and small > 44 do
-			f = f - 0.03
-			items, rects, topEdge, small = buildArc(M, f)
-		end
-		for i, it in ipairs(items) do
-			M.buttons[it.key] = { size = it.size, fromRight = it.fromRight, fromBottom = it.fromBottom }
-			M.btnRects[i] = rects[i]
-		end
-		M.btn, M.btnSmall = items[1].size, small
-		-- 작은 화면: 슬롯 바가 부채꼴 버튼에 닿으면 카드 폭을 줄인다(최소 64)
-		local barTop, barBottom = M.slotY, M.slotY + M.slotBarH
-		local limitX = math.huge
-		for _, r in ipairs(M.btnRects) do
-			if r.y < barBottom + 6 and barTop < r.y + r.h + 6 and r.x > w / 2 then
-				limitX = math.min(limitX, r.x)
-			end
-		end
-		if limitX < math.huge then
-			local halfBar = limitX - 8 - w / 2
-			local cw = math.floor((halfBar * 2 - 8 - M.cardGap * 2) / 3)
-			if cw < M.cardW then
-				M.cardW = math.max(64, cw)
-				M.slotBarW = M.cardW * 3 + M.cardGap * 2 + 8
-			end
+		D = math.max(C.BtnMin, math.min(D, round(w * C.BtnPortraitMaxW)))
+		local yb = availH - JUMP - gap
+		-- 슬롯·흐름 문구와 겹치지 않게 지름을 줄인다(최소 BtnMin)
+		local room = yb - (M.flowBottom + M.pad)
+		D = math.max(C.BtnMin, math.min(D, math.floor((room - gap) / 2)))
+		M.buttons = dockRects(D, gap, M.safe.x1, yb)
+	end
+	-- 데스크톱 핫바 위까지만 흐름 문구를 쓴다: 세로가 모자라면 줄 높이를 줄인다(FlowMin 이 하한)
+	if mode == "desktop" then
+		local limitY = M.buttons.dashButton.y - M.pad
+		if M.flowBottom > limitY then
+			local F = C.FlowMin
+			local need = math.max(F.banner + F.center + F.combo + 8, limitY - M.bannerY)
+			local k = (need - 8) / (M.bannerH + M.centerH + M.comboH)
+			M.bannerH = math.max(F.banner, math.floor(M.bannerH * k))
+			M.centerH = math.max(F.center, math.floor(M.centerH * k))
+			M.comboH = math.max(F.combo, math.floor(M.comboH * k))
+			M.centerY = M.bannerY + M.bannerH + 4
+			M.comboY = M.centerY + M.centerH + 4
+			M.flowBottom = M.comboY + M.comboH
 		end
 	end
-	if mode == "portrait" then
-		for key, b in pairs(M.buttons) do
-			M.btnRects[#M.btnRects + 1] = {
-				x = w - b.fromRight - b.size / 2, y = availH - b.fromBottom - b.size / 2, w = b.size, h = b.size,
-			}
-		end
+	M.btn = D
+	M.btnGap = gap
+	M.btnRects = {}
+	for _, key in ipairs(DESKTOP_ORDER) do
+		M.btnRects[#M.btnRects + 1] = M.buttons[key]
 	end
 
-	-- ⚙ 설정 버튼: 왼쪽 가장자리, 슬롯 바 아래 줄(배너 줄). 위 줄은 상태 패널·슬롯 바가 쓴다.
-	M.gearSize = touch and 44 or math.max(36, sc(40))
-	M.gear = { x = M.side, y = M.bannerY, w = M.gearSize, h = M.gearSize }
-	-- 가운데 흐름 문구는 ⚙ 와 좌우 대칭으로 폭을 줄인다
-	M.flowLimitW = math.max(60, w - 2 * (M.gear.x + M.gear.w + 8))
+	-- ⚙ 설정 버튼: 왼쪽 가장자리, 슬롯 바 아래 줄(배너 줄)
+	M.gearSize = math.max(C.BtnMin, sc(40))
+	M.gear = { x = M.safe.x0, y = M.bannerY, w = M.gearSize, h = M.gearSize }
+	M.obstacles = { M.gear }
+	for _, r in ipairs(M.btnRects) do
+		M.obstacles[#M.obstacles + 1] = r
+	end
 
 	-- 순위표: KO 칩 아래 우측. 슬롯 바·가운데 문구·버튼과 겹치면 접는다(KO 칩의 "#순위 / 인원" 이 요약을 대신한다)
-	local rowH = touch and 16 or math.max(16, sc(19))
-	M.boardW = touch and 150 or math.max(150, sc(176))
+	local rowH = math.max(18, sc(21))
+	M.boardW = math.max(150, sc(176))
 	M.boardRowH, M.boardHdr = rowH, rowH + 4
 	local rows = (Config.FFA.BoardRows or 5) + 1 -- 상위 N + 내 순위 줄
 	M.boardMaxH = M.boardHdr + rows * rowH + 8
-	M.board = { x = w - M.side - M.boardW, y = M.topY + M.koH + 6, w = M.boardW, h = M.boardMaxH }
-	local clearLeft = w / 2 + math.max(M.slotBarW / 2, 150) + 8
-	local shown = M.board.x >= clearLeft and M.board.y + M.board.h <= availH - 8
+	M.board = { x = M.safe.x1 - M.boardW, y = M.topBottom + M.pad, w = M.boardW, h = M.boardMaxH }
+	local clearLeft = w / 2 + math.max(M.slotBarW / 2, 150) + M.pad
+	local shown = M.board.x >= clearLeft and M.board.y + M.board.h <= M.safe.y1
 	for _, r in ipairs(M.btnRects) do
-		if r.x < M.board.x + M.board.w + 4 and M.board.x < r.x + r.w + 4
-			and r.y < M.board.y + M.board.h + 4 and M.board.y < r.y + r.h + 4 then
+		if r.x < M.board.x + M.board.w + M.pad and M.board.x < r.x + r.w + M.pad
+			and r.y < M.board.y + M.board.h + M.pad and M.board.y < r.y + r.h + M.pad then
 			shown = false
 		end
 	end
@@ -526,396 +648,260 @@ function Hud.metrics(viewport, touch)
 end
 
 ----------------------------------------------------------------- 부품
-local function keycap(parent, text, topRight)
+-- 키캡 배지: 종이색 알약 + 잉크 외곽선. 번호는 슬롯 색, 버튼은 종이색.
+local function keycap(parent, text, fill)
 	local pill = Instance.new("Frame")
 	pill.Name = "Keycap"
-	pill.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
-	pill.BackgroundTransparency = 0.18
+	pill.BackgroundColor3 = fill or COLORS.paper
 	pill.BorderSizePixel = 0
-	pill.Size = UDim2.fromOffset(28, 16)
-	if topRight then
-		pill.AnchorPoint = Vector2.new(1, 0)
-		pill.Position = UDim2.new(1, -5, 0, 5)
-	else
-		pill.Position = UDim2.fromOffset(5, 5)
-	end
+	pill.Size = UDim2.fromOffset(28, 18)
+	pill.ZIndex = 9
 	pill.Parent = parent
-	corner(pill, 5)
-	stroke(pill, 1, Color3.fromRGB(120, 130, 152))
+	corner(pill, 6)
+	stroke(pill, OUT, COLORS.ink)
 	textLabel(pill, {
 		Name = "KeyText",
 		Size = UDim2.fromScale(1, 1),
-		TextSize = 10,
-		Font = Enum.Font.GothamBold,
-		TextColor3 = Color3.fromRGB(232, 238, 250),
+		TextSize = C.OddsMinText,
 		Text = text,
+		ZIndex = 10,
 	})
 	return pill
 end
 
------------------------------------------------------------------ 슬롯 카드
--- Sol's RNG 오마주: 반투명 다크 면 + 네 모서리 ┌ ┐ └ ┘ 브라켓 + 하단 라인.
--- 하단 라인 중앙에 등급/확률 태그, 오른쪽 끝에 시너지(x2/x3) 태그가 선을 가로질러 걸친다.
-local SLOT_BG = Color3.fromRGB(11, 13, 18) -- #0B0D12
-local SLOT_BG_ALPHA, SLOT_BG_ALPHA_ACTIVE = 0.22, 0.1
-local REEL_H = 18
-
--- 금빛 그라데이션(3번 슬롯). 성공하면 true: 대상 색은 흰색 바탕으로 둬야 이중 승산이 안 된다
-local function goldGradient(parent, rotation)
-	local grad
-	local ok = pcall(function()
-		local g = Instance.new("UIGradient")
-		g.Rotation = rotation
-		g.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 150)),
-			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 196, 28)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 222, 84)),
-		})
-		g.Parent = parent
-		grad = g
-	end)
-	return ok and grad or nil
+-- 키캡 폭: 글자 수에 비례(최소 28, 상한 maxW)
+local function keycapWidth(text, maxW)
+	return math.min(maxW or 58, clamp(10 + 7 * #text, 28, 58))
 end
 
-local BRACKET_TH = 2
-
--- 카드 안쪽 요소 배치. 빌드와 리사이즈(applyLayout)가 같은 식을 쓴다.
---   위: [키캡] [릴(이름)]            오른쪽 위: 쿨다운 숫자
---   아래: 등급/확률 줄 + 등급 바      맨 아래 선: 등급 태그(가운데) · 시너지 태그(오른쪽) 걸침
--- 릴 아래변은 항상 등급 줄 윗변보다 위에 있어야 한다(작은 카드·키캡 유무 모두).
-function Hud.layoutCard(card, cardW, cardH, keycaps)
-	card.cardW, card.cardH = cardW, cardH
-	local arm = clamp(math.floor(cardH * 0.26), 8, 15)
-	for _, part in ipairs(card.brackets) do
-		if card.bracketHoriz[part] then
-			part.Size = UDim2.fromOffset(arm, BRACKET_TH)
-		else
-			part.Size = UDim2.fromOffset(BRACKET_TH, arm)
+----------------------------------------------------------------- 슬롯 카드
+-- 캐주얼 카드: 종이색 면 + 2px 잉크 외곽선 + 아래 2px 그림자. 맨 위 4px 띠가 희귀도 색.
+--   위: 이름(최대 2줄) · 3글자 코드 칩        아래: 등급 이름(왼쪽) · "1 in N"(오른쪽)
+--   위 테두리에 걸쳐: 키캡(왼쪽, PC) · x2/x3 시너지 태그(오른쪽)
+-- 활성 슬롯은 금색 면. 글자는 항상 잉크색이라 두 면 모두 대비가 4.5:1 을 넘는다.
+local function rarityTexts()
+	local labels, odds = {}, {}
+	for _, id in ipairs(KitTable.RarityOrder) do
+		labels[#labels + 1] = KitTable.Rarities[id].label
+		local weight = Config.SlotRoll.Weights[id]
+		if weight and weight > 0 then
+			odds[#odds + 1] = string.format("1 in %d", math.floor(100 / weight + 0.5))
 		end
 	end
-	card.activeTop.Size = UDim2.new(1, -(arm * 2 + 6), 0, 2)
-
-	-- 긴 키 이름(최대 58px)이 릴·쿨다운 숫자를 밀어내지 않게 키캡 폭에 상한을 둔다
-	if keycaps and card.keycap then
-		local label = card.keycap:FindFirstChild("KeyText")
-		local want = clamp(10 + 7 * #(label and label.Text or ""), 28, 58)
-		card.keycap.Size = UDim2.fromOffset(math.min(want, math.max(28, cardW - 69)), 16)
-	end
-
-	local rarityTop = cardH - 18
-	local reelH = math.min(clamp(math.floor(cardH * 0.34), 14, 18), rarityTop - 6)
-	local reelTop = math.max(5, math.floor((rarityTop - reelH) / 2))
-	local reelX = 8
-	if keycaps and card.keycap then
-		reelX = 5 + card.keycap.Size.X.Offset + 4
-	end
-	card.reelH = reelH
-	card.reel.Position = UDim2.fromOffset(reelX, reelTop)
-	card.reel.Size = UDim2.fromOffset(math.max(20, cardW - reelX - 38), reelH)
-	local textSize = clamp(reelH - 3, 11, 14)
-	card.name.TextSize = textSize
-	card.nameGhost.TextSize = textSize
-	card.rarity.Position = UDim2.fromOffset(8, rarityTop)
-	card.rarity.Size = UDim2.fromOffset(math.max(20, cardW - 16 - 24), 9)
-	card.rarityBar.Position = UDim2.new(1, -8, 0, rarityTop + 4)
-
-	card.tagW = clamp(cardW - 20, 44, 96)
-	Hud.layoutTag(card)
+	return labels, odds
 end
 
--- 등급 태그: 시너지 태그가 켜져 있으면 왼쪽으로 비켜 폭이 시너지 태그 왼쪽 경계를 넘지 않게 한다
-function Hud.layoutTag(card)
-	local synOn = card.synergyPill.Visible
-	if synOn then
-		local pillLeft = card.cardW - 5 - card.synergyPill.Size.X.Offset
-		card.oddsTag.AnchorPoint = Vector2.new(0, 0.5)
-		card.oddsTag.Position = UDim2.new(0, 6, 1, 0)
-		card.oddsTag.Size = UDim2.fromOffset(math.max(24, math.min(card.tagW, pillLeft - 6 - 2)), 13)
-	else
-		card.oddsTag.AnchorPoint = Vector2.new(0.5, 0.5)
-		card.oddsTag.Position = UDim2.new(0.5, 0, 1, 0)
-		card.oddsTag.Size = UDim2.fromOffset(math.min(card.tagW, card.cardW - 8), 13)
+local function kitNames()
+	local names = {}
+	for _, kitId in ipairs(KitTable.EnabledOrder) do
+		local kit = KitTable.get(kitId)
+		if kit then
+			names[#names + 1] = kit.name
+		end
 	end
+	return names
+end
+
+-- 카드 안쪽 요소 배치. 빌드와 리사이즈(applyLayout)가 같은 식을 쓴다.
+function Hud.layoutCard(card, cardW, cardH, keycaps)
+	card.cardW, card.cardH = cardW, cardH
+	local pad = 8
+	card.band.Position = UDim2.fromOffset(RAD, 0)
+	card.band.Size = UDim2.new(1, -RAD * 2, 0, C.RarityBand)
+
+	-- 아래 줄(등급 · 확률): 11px 이상, 두 칸이 각자 상자 안에 들어가는 가장 큰 크기
+	local labels, oddsList = rarityTexts()
+	local lineW = cardW - pad * 2
+	local rarW = round(lineW * 0.55)
+	local oddW = lineW - rarW
+	local want = clamp(round(cardH * 0.15), C.OddsMinText, 14)
+	local sizeA = fitSize(labels, want, C.OddsMinText, rarW, 99, 1)
+	local sizeB = fitSize(oddsList, want, C.OddsMinText, oddW, 99, 1)
+	local oddsSize = math.min(sizeA, sizeB)
+	local rowH = oddsSize + 4
+	local rowY = cardH - 7 - rowH
+	card.oddsSize = oddsSize
+	card.rarity.Position = UDim2.fromOffset(pad, rowY)
+	card.rarity.Size = UDim2.fromOffset(rarW, rowH)
+	card.rarity.TextSize = oddsSize
+	card.odds.AnchorPoint = Vector2.new(1, 0)
+	card.odds.Position = UDim2.fromOffset(cardW - pad, rowY)
+	card.odds.Size = UDim2.fromOffset(oddW, rowH)
+	card.odds.TextSize = oddsSize
+
+	-- 코드 칩(오른쪽 위) · 이름 상자(왼쪽, 최대 2줄)
+	local codeW = round(measureText("MMM", oddsSize, 999)) + 12
+	local codeH = oddsSize + 6
+	local nameY = C.RarityBand + 7
+	card.codePill.AnchorPoint = Vector2.new(1, 0)
+	card.codePill.Position = UDim2.fromOffset(cardW - pad, nameY)
+	card.codePill.Size = UDim2.fromOffset(codeW, codeH)
+	card.codeLabel.TextSize = oddsSize
+	local nameW = cardW - pad * 2 - codeW - 4
+	local nameH = rowY - 4 - nameY
+	card.reel.Position = UDim2.fromOffset(pad, nameY)
+	card.reel.Size = UDim2.fromOffset(nameW, nameH)
+	card.reelH = nameH
+	local maxName = clamp(math.floor(nameH / C.NameMaxLines), C.OddsMinText, 18)
+	local nameSize = fitSize(kitNames(), maxName, C.OddsMinText, nameW, nameH, C.NameMaxLines)
+	card.nameSize = nameSize
+	card.name.TextSize = nameSize
+	card.nameGhost.TextSize = nameSize
+
+	-- 쿨다운 숫자는 카드 한가운데
+	local cdSize = clamp(round(cardH * 0.28), 16, 26)
+	card.cdText.Size = UDim2.fromOffset(cardW, cdSize + 6)
+	card.cdText.TextSize = cdSize
+
+	-- 위 테두리에 걸친 키캡(왼쪽) · 시너지 태그(오른쪽)
+	card.keycap.AnchorPoint = Vector2.new(0, 0.5)
+	card.keycap.Position = UDim2.fromOffset(8, 0)
+	if keycaps and card.keycap then
+		local label = card.keycap:FindFirstChild("KeyText")
+		card.keycap.Size = UDim2.fromOffset(keycapWidth(label and label.Text or "", math.max(28, round(cardW / 2) - 12)), 18)
+	end
+	card.synergyPill.AnchorPoint = Vector2.new(1, 0.5)
+	card.synergyPill.Position = UDim2.new(1, -8, 0, 0)
+	card.synergyPill.Size = UDim2.fromOffset(32, 18)
 end
 
 local function buildSlotCard(bar, index, M)
-	local frameColor = Hud.SLOT_FRAME_COLORS[index]
-	local gold = index == 3
-	local button = Instance.new("TextButton")
-	button.Name = "slotBtn" .. index
+	local button, face, shadow, faceStroke = plate(bar, "slotBtn" .. index, COLORS.paper, RAD, true)
 	button.AnchorPoint = Vector2.new(0.5, 0.5)
 	button.Size = UDim2.fromOffset(M.cardW, M.cardH)
-	button.Position = UDim2.fromOffset(4 + (index - 1) * (M.cardW + M.cardGap) + M.cardW / 2, 4 + M.cardH / 2)
-	button.BackgroundColor3 = SLOT_BG
-	button.BackgroundTransparency = SLOT_BG_ALPHA
-	button.BorderSizePixel = 0
-	button.AutoButtonColor = false
-	button.Text = ""
+	local pos = M.cardPos[index]
+	button.Position = UDim2.fromOffset(pos.x + M.cardW / 2, pos.y + M.cardH / 2)
 	button.ClipsDescendants = false
-	button.Parent = bar
-	corner(button, 3)
+	faceStroke.Name = "Frame"
 
-	-- 면을 꽉 채우는 테두리 대신 아주 옅은 헤어라인만 둔다(코너 브라켓이 주인공)
-	local frameStroke = stroke(button, 1, frameColor)
-	frameStroke.Name = "Frame"
-	frameStroke.Transparency = 0.72
-	local strokeBase = frameColor
-	local goldOk = false
-	local goldGradients = {} -- 번쩍임 중 잠깐 끌 금빛 그라데이션(색 승산으로 탁해지는 것 방지)
-	local function addGold(parent, rotation)
-		local g = goldGradient(parent, rotation)
-		if g then
-			goldGradients[#goldGradients + 1] = g
-		end
-		return g
-	end
-	if gold and addGold(frameStroke, 90) then
-		goldOk = true
-		strokeBase = Color3.new(1, 1, 1)
-		frameStroke.Color = strokeBase
-	end
-	-- 그라데이션이 붙은 경우에만 흰색 바탕(이중 승산 방지). 실패하면 슬롯 색 그대로
-	local partBase = goldOk and Color3.new(1, 1, 1) or frameColor
+	local band = frame(face, { Name = "RarityBand", BackgroundColor3 = COLORS.ink, ZIndex = 3 })
+	corner(band, 2)
 
-	-- 코너 브라켓 4개(가로·세로 팔 2개씩)
-	local brackets, bracketHoriz = {}, {}
-	local function bracketPart(name, ax, ay, horizontal)
-		local part = frame(button, {
-			Name = name,
-			AnchorPoint = Vector2.new(ax, ay),
-			Position = UDim2.new(ax, ax == 0 and -1 or 1, ay, ay == 0 and -1 or 1),
-			Size = UDim2.fromOffset(BRACKET_TH, BRACKET_TH), -- layoutCard 가 팔 길이를 정한다
-			BackgroundColor3 = partBase,
-		})
-		if goldOk then
-			addGold(part, 90)
-		end
-		brackets[#brackets + 1] = part
-		bracketHoriz[part] = horizontal
-	end
-	bracketPart("BrTLh", 0, 0, true)
-	bracketPart("BrTLv", 0, 0, false)
-	bracketPart("BrTRh", 1, 0, true)
-	bracketPart("BrTRv", 1, 0, false)
-	bracketPart("BrBLh", 0, 1, true)
-	bracketPart("BrBLv", 0, 1, false)
-	bracketPart("BrBRh", 1, 1, true)
-	bracketPart("BrBRv", 1, 1, false)
-
-	-- 하단 라인(슬롯 색). 태그가 이 선 위에 걸친다
-	local bottomLine = frame(button, {
-		Name = "BottomLine",
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 0, 1, 0),
-		Size = UDim2.new(1, 0, 0, 2),
-		BackgroundColor3 = partBase,
-		BackgroundTransparency = 0.55,
-	})
-	if goldOk then
-		addGold(bottomLine, 0)
-	end
-
-	-- 활성 슬롯: 윗변 가운데 라인(브라켓 사이)
-	local activeTop = frame(button, {
-		Name = "ActiveTop",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.new(1, -30, 0, 2), -- layoutCard 가 브라켓 팔 길이에 맞춘다
-		Position = UDim2.new(0.5, 0, 0, 0),
-		BackgroundColor3 = partBase,
-		Visible = false,
-	})
-	if goldOk then
-		addGold(activeTop, 0)
-	end
-
-	local keyPill = keycap(button, tostring(index), false)
-
-	-- 이름 릴: 클립된 창 안에서 글자가 위→아래로 스쳐 간다(Hud.step / 정지 시 감속 트윈)
-	local reel = frame(button, {
-		Name = "Reel",
-		Position = UDim2.fromOffset(8, 6),
-		Size = UDim2.new(1, -46, 0, REEL_H),
-		BackgroundTransparency = 1,
-		ClipsDescendants = true,
-	})
+	-- 이름 릴: 클립된 창 안에서 글자가 위→아래로 스쳐 간다(Hud.step / 정지 시 감속 트윈). 이름은 최대 2줄.
+	local reel = frame(face, { Name = "Reel", BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 2 })
 	local function reelLabel(labelName)
-		local label = textLabel(reel, {
+		return textLabel(reel, {
 			Name = labelName,
 			Size = UDim2.fromScale(1, 1),
 			Position = UDim2.fromOffset(0, 0),
 			TextSize = 14,
-			Font = Enum.Font.FredokaOne,
 			TextXAlignment = Enum.TextXAlignment.Left,
+			TextWrapped = true,
 			Text = "—",
+			ZIndex = 2,
 		})
-		label.TextStrokeTransparency = 0.55
-		return label
 	end
 	local name = reelLabel("KitName")
 	local nameGhost = reelLabel("KitNameGhost")
 	nameGhost.Visible = false
 
-	local rarity = textLabel(button, {
-		Name = "Rarity",
-		Size = UDim2.new(1, -40, 0, 9),
-		Position = UDim2.new(0, 8, 1, -18),
-		TextSize = 9,
-		TextColor3 = COLORS.steel,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "",
+	local codePill = frame(face, { Name = "CodePill", BackgroundColor3 = COLORS.ink, ZIndex = 3 })
+	corner(codePill, 6)
+	local codeLabel = textLabel(codePill, {
+		Name = "Code", Size = UDim2.fromScale(1, 1), TextColor3 = COLORS.paper, Text = "", ZIndex = 4,
 	})
 
-	local rarityBar = frame(button, {
-		Name = "RarityBar",
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -8, 1, -14),
-		Size = UDim2.fromOffset(18, 2),
-		BackgroundColor3 = COLORS.steel,
+	local rarity = textLabel(face, {
+		Name = "Rarity", TextXAlignment = Enum.TextXAlignment.Left, Text = "", ZIndex = 3,
+	})
+	local odds = textLabel(face, {
+		Name = "Odds", TextXAlignment = Enum.TextXAlignment.Right, Text = "", ZIndex = 3,
 	})
 
-	-- 하단 선 중앙에 걸친 등급·확률 태그
-	local tagW = clamp(M.cardW - 20, 44, 96)
-	local oddsTag = frame(button, {
-		Name = "OddsTag",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 1, 0),
-		Size = UDim2.fromOffset(tagW, 13),
-		BackgroundColor3 = SLOT_BG,
-		BackgroundTransparency = 0,
-		Visible = false,
-		ZIndex = 3,
-	})
-	corner(oddsTag, 2)
-	local tagStroke = stroke(oddsTag, 1, frameColor)
-	tagStroke.Transparency = 0.35
-	if gold and addGold(tagStroke, 90) then
-		tagStroke.Color = Color3.new(1, 1, 1)
-	end
-	local odds = textLabel(oddsTag, {
-		Name = "Odds",
-		Size = UDim2.fromScale(1, 1),
-		TextSize = 9,
-		TextColor3 = Color3.fromRGB(150, 158, 178),
-		Text = "",
-		ZIndex = 4,
-	})
-
-	-- 시너지 태그: 하단 선 오른쪽 끝에 걸친다
-	local synPill = frame(button, {
-		Name = "SynergyPill",
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -5, 1, 0),
-		Size = UDim2.fromOffset(26, 14),
-		BackgroundColor3 = COLORS.gold,
-		Visible = false,
-		ZIndex = 5,
-	})
-	corner(synPill, 3)
-	local syn = textLabel(synPill, {
-		Name = "Synergy",
-		Size = UDim2.fromScale(1, 1),
-		TextSize = 10,
-		Font = Enum.Font.FredokaOne,
-		TextColor3 = COLORS.ink,
-		Text = "",
-		Visible = true,
-		ZIndex = 6,
-	})
-
-	local cd = frame(button, {
+	local cd = frame(face, {
 		Name = "Cooldown",
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.fromScale(0, 1),
 		Size = UDim2.fromScale(1, 0),
-		BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+		BackgroundColor3 = COLORS.ink,
 		BackgroundTransparency = 0.45,
+		ZIndex = 6,
 	})
-	corner(cd, 3)
-
-	local cdLabel = textLabel(button, {
+	corner(cd, RAD)
+	local cdLabel = textLabel(face, {
 		Name = "CdText",
-		AnchorPoint = Vector2.new(1, 0),
-		Size = UDim2.fromOffset(30, 14),
-		Position = UDim2.new(1, -6, 0, 4),
-		TextSize = 12,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Text = "",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
 		TextColor3 = COLORS.paper,
+		Text = "",
+		ZIndex = 7,
 	})
-	cdLabel.TextStrokeTransparency = 0.4
+	cdLabel.TextStrokeTransparency = 0
+	cdLabel.TextStrokeColor3 = COLORS.ink
 
-	local flash = frame(button, {
-		Name = "Flash",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-		BackgroundTransparency = 1,
+	local flash = frame(face, {
+		Name = "Flash", Size = UDim2.fromScale(1, 1), BackgroundColor3 = COLORS.paper, BackgroundTransparency = 1, ZIndex = 8,
 	})
-	corner(flash, 3)
+	corner(flash, RAD)
+
+	local synPill = frame(face, {
+		Name = "SynergyPill", BackgroundColor3 = COLORS.gold, Visible = false, ZIndex = 9,
+	})
+	corner(synPill, 6)
+	stroke(synPill, OUT, COLORS.ink)
+	local syn = textLabel(synPill, {
+		Name = "Synergy", Size = UDim2.fromScale(1, 1), TextSize = 13, Text = "", ZIndex = 10,
+	})
+
+	local keyPill = keycap(face, tostring(index), Hud.SLOT_FRAME_COLORS[index])
 
 	local scale = Instance.new("UIScale")
 	scale.Scale = 1
 	scale.Parent = button
-	pressFeel(button, scale)
 
 	local card = {
 		index = index,
 		button = button,
-		body = button,
-		frameStroke = frameStroke,
-		stroke = frameStroke,
-		strokeBase = strokeBase,
-		partBase = partBase,
-		brackets = brackets,
-		bracketHoriz = bracketHoriz,
-		goldGradients = goldGradients,
-		bottomLine = bottomLine,
-		activeTop = activeTop,
+		face = face,
+		shadow = shadow,
+		body = face,
+		frameStroke = faceStroke,
+		stroke = faceStroke,
+		band = band,
 		keycap = keyPill,
 		scale = scale,
 		reel = reel,
 		name = name,
 		nameGhost = nameGhost,
 		reelPos = 0,
-		reelH = REEL_H,
+		reelH = 30,
 		tweens = {},
 		flashing = false,
 		borderId = 0,
+		codePill = codePill,
+		codeLabel = codeLabel,
 		rarity = rarity,
 		odds = odds,
-		oddsTag = oddsTag,
-		tagW = tagW,
 		cardW = M.cardW,
 		cardH = M.cardH,
-		rarityBar = rarityBar,
 		cooldown = cd,
 		cdText = cdLabel,
 		synergyPill = synPill,
 		synergy = syn,
 		flash = flash,
-		frameColor = frameColor,
 		spinning = false,
 		active = false,
 		kitId = nil,
+		rarityId = nil,
 		teasePulses = 0,
 	}
 	Hud.layoutCard(card, M.cardW, M.cardH, true)
 	return card
 end
 
--- 등급/확률 태그 문구. 빈 문자열이면 태그를 숨긴다
-local function setOdds(card, text, color)
-	card.odds.Text = text
-	if color then
-		card.odds.TextColor3 = color
-	end
-	card.oddsTag.Visible = text ~= ""
+-- 슬롯 카드 비움(롤 도는 중·정보 없음): 등급 줄·코드 칩을 숨기고 띠는 잉크색
+local function clearCardInfo(card)
+	card.rarity.Text = ""
+	card.odds.Text = ""
+	card.codePill.Visible = false
+	card.rarityId = nil
+	card.band.BackgroundColor3 = COLORS.ink
 end
 
--- 시너지 태그(x2/x3). 켜지면 등급 태그가 비켜 선 위에서 겹치지 않는다
+-- 시너지 태그(x2/x3)
 local function setSynergy(card, mark)
 	card.synergy.Text = mark
 	card.synergyPill.Visible = mark ~= ""
-	Hud.layoutTag(card)
 end
 
 local function setCardContent(card, kitId, rarityId)
@@ -923,159 +909,134 @@ local function setCardContent(card, kitId, rarityId)
 	card.kitId = kitId
 	if not kit then
 		card.name.Text = "—"
-		card.name.TextColor3 = COLORS.paper
-		card.rarity.Text = ""
-		setOdds(card, "")
-		card.rarityBar.BackgroundColor3 = Color3.fromRGB(80, 86, 104)
+		card.codeLabel.Text = ""
+		clearCardInfo(card)
 		return
 	end
 	local rid = rarityId or kit.rarity
-	local color = KitTable.rarityColor(rid)
-	card.name.Text = kit.short
-	card.name.TextColor3 = color
-	card.rarityBar.BackgroundColor3 = color
+	card.rarityId = rid
+	card.name.Text = kit.name
+	card.codeLabel.Text = kit.code or string.upper(string.sub(kit.short or kit.name, 1, 3))
+	card.codePill.Visible = true
+	card.band.BackgroundColor3 = KitTable.rarityColor(rid)
 	local weight = Config.SlotRoll.Weights[rid]
 	-- 뽑기 표기: 이 슬롯 자리에 그 희귀도가 나올 확률(단일 슬롯 기준) "1 in N"
-	local oneIn = (weight and weight > 0) and string.format("1 in %d", math.floor(100 / weight + 0.5)) or ""
-	local label = KitTable.Rarities[rid].label
-	if rid == "epic" or rid == "mythic" then
-		-- 상위 등급은 선 위 태그에 등급명을, 카드 안쪽에 확률을 둔다
-		setOdds(card, label, color)
-		card.rarity.Text = oneIn
-	else
-		setOdds(card, oneIn, color)
-		card.rarity.Text = label
-	end
-	card.rarity.TextColor3 = color
+	card.odds.Text = (weight and weight > 0) and string.format("1 in %d", math.floor(100 / weight + 0.5)) or ""
+	card.rarity.Text = KitTable.Rarities[rid].label
+	card.odds.TextColor3 = COLORS.ink
+	card.rarity.TextColor3 = COLORS.ink
 end
 
--- 테두리 평상시 값(활성 슬롯은 더 또렷하게)
-local function restState(card)
-	if card.active then
-		return 2, 0.35, 0, 0
-	end
-	return 1, 0.72, 0.25, 0.55
-end
-
--- 평상시 테두리 속성 적용. 번쩍임 트윈이 도는 중에는 건드리지 않는다(트윈이 끝나고 borderFlash 가 다시 맞춘다)
+-- 테두리 평상시 값: 항상 잉크 2px
 local function applyRestBorder(card)
-	local thick, strokeAlpha, partAlpha, lineAlpha = restState(card)
-	card.frameStroke.Thickness = thick
-	card.frameStroke.Transparency = strokeAlpha
-	card.frameStroke.Color = card.strokeBase
-	for _, part in ipairs(card.brackets) do
-		part.BackgroundTransparency = partAlpha
-		part.BackgroundColor3 = card.partBase
-	end
-	card.bottomLine.BackgroundTransparency = lineAlpha
-	card.bottomLine.BackgroundColor3 = card.partBase
+	card.frameStroke.Thickness = OUT
+	card.frameStroke.Color = COLORS.ink
+	card.frameStroke.Transparency = 0
 end
 
--- force: 상태가 같아도 다시 그린다(빌드 직후·롤 취소)
+-- force: 상태가 같아도 다시 그린다(빌드 직후·롤 취소). 활성 슬롯은 금색 면.
 local function setCardActive(card, active, force)
 	if card.active == active and not force then
 		return
 	end
 	card.active = active
-	card.body.BackgroundTransparency = active and SLOT_BG_ALPHA_ACTIVE or SLOT_BG_ALPHA
-	card.activeTop.Visible = active
+	card.face.BackgroundColor3 = active and COLORS.gold or COLORS.paper
 	if not card.flashing then
 		applyRestBorder(card)
 	end
 end
 
 ----------------------------------------------------------------- 액션 버튼
-local function buildActionButton(name, spec, text, color, textColor)
-	local button = Instance.new("TextButton")
-	button.Name = name
-	button.AutoButtonColor = false
-	button.BorderSizePixel = 0
-	button.Text = ""
-	button.BackgroundColor3 = color
-	button.ClipsDescendants = false
-	button.Parent = spec.parent
-	corner(button, 18)
+-- 지름 D 의 원형 버튼. 쿨다운은 어두운 방사형 게이지 + 남은 초, 궁극기는 금색 방사형 충전.
+function Hud.layoutButton(btn, D)
+	btn.size = D
+	local labelSize = clamp(round(D * 0.24), C.OddsMinText, 22)
+	btn.labelSize = labelSize
+	btn.labelW, btn.labelH = D - 4, labelSize + 4
+	btn.label.Size = UDim2.fromOffset(btn.labelW, btn.labelH)
+	btn.label.Position = UDim2.fromOffset(2, round(D * 0.40 - btn.labelH / 2))
+	if not btn.label.TextScaled then
+		btn.label.TextSize = labelSize
+	end
+	local cdSize = clamp(round(D * 0.22), C.OddsMinText, 20)
+	btn.cdText.Size = UDim2.fromOffset(D - 4, cdSize + 4)
+	btn.cdText.Position = UDim2.fromOffset(2, round(D * 0.74 - (cdSize + 4) / 2))
+	btn.cdText.TextSize = cdSize
+	if btn.keycap then
+		local keyLabel = btn.keycap:FindFirstChild("KeyText")
+		btn.keycap.Size = UDim2.fromOffset(keycapWidth(keyLabel and keyLabel.Text or "", D), 18)
+	end
+end
 
-	local face = frame(button, {
-		Name = "Face",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = color,
-	})
-	corner(face, 17)
-	vGradient(face, Color3.new(1, 1, 1), Color3.fromRGB(120, 120, 120))
-	bevel(button, 8, 0.7, 0.75)
+-- 버튼 글자 바꾸기: 상자에 맞게 크기를 줄인다(각성 중 TextScaled 는 그대로 둔다)
+local function setBtnLabel(btn, text)
+	if btn.label.TextScaled then
+		btn.label.Text = text
+		return
+	end
+	setFitText(btn.label, text, btn.labelSize or 14, C.OddsMinText, btn.labelW or 40, btn.labelH or 18)
+end
 
-	local ring = stroke(button, 3, COLORS.ink)
+local function buildActionButton(name, parent, text, fill, textColor)
+	local button, face, shadow, ring = plate(parent, name, fill, "circle", true)
 	ring.Name = "Ring"
 
-	-- 쿨다운: 어두운 베일(아래에서 차오름) + 회전 바늘 + 초 숫자
-	local veil = frame(button, {
-		Name = "Veil",
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.fromScale(0, 1),
-		Size = UDim2.fromScale(1, 0),
-		BackgroundColor3 = Color3.fromRGB(6, 8, 12),
-		BackgroundTransparency = 0.35,
-	})
-	corner(veil, 17)
-
-	local needle = frame(button, {
-		Name = "Needle",
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.new(0, 2, 0.5, 0),
-		BackgroundColor3 = COLORS.paper,
-		BackgroundTransparency = 0.35,
-		Visible = false,
-	})
-
-	-- 궁극기 게이지: 버튼 아래에서 차오르는 금빛(글자 아래에 깔리도록 먼저 만든다)
-	local charge = frame(button, {
-		Name = "Charge",
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.fromScale(0, 1),
-		Size = UDim2.fromScale(1, 0),
-		BackgroundColor3 = COLORS.gold,
-		BackgroundTransparency = 0.45,
-		Visible = false,
-	})
-	corner(charge, 17)
-
-	local label = textLabel(button, {
+	-- 궁 충전(금) → 쿨다운(잉크) 순으로 깔고, 글자는 그 위
+	local chargeRadial = makeRadial(face, "ChargeRadial", COLORS.gold, 0, 2)
+	local cdRadial = makeRadial(face, "CooldownRadial", COLORS.ink, 0.35, 3)
+	local label = textLabel(face, {
 		Name = "Label",
-		Size = UDim2.new(1, -8, 0, 18),
-		Position = UDim2.new(0, 4, 0.5, -6),
-		Font = Enum.Font.FredokaOne,
-		TextSize = (spec.textSize or 15),
 		TextColor3 = textColor or COLORS.ink,
 		Text = text,
+		ZIndex = 5,
 	})
-	label.TextStrokeTransparency = 0.65
-
-	local cdText = textLabel(button, {
+	local cdText = textLabel(face, {
 		Name = "CdText",
-		Size = UDim2.new(1, -8, 0, 14),
-		Position = UDim2.new(0, 4, 1, -18),
-		TextSize = 12,
 		TextColor3 = COLORS.paper,
 		Text = "",
+		ZIndex = 5,
 	})
+	cdText.TextStrokeTransparency = 0
+	cdText.TextStrokeColor3 = COLORS.ink
+	local key = keycap(button, Hud.KEYCAPS[name] or "")
+	key.AnchorPoint = Vector2.new(1, 0)
+	key.Position = UDim2.fromScale(1, 0)
 
-	local key = keycap(button, Hud.KEYCAPS[name] or "", true)
-	pressFeel(button)
-
-	return {
+	local btn = {
 		button = button,
 		face = face,
+		shadow = shadow,
 		ring = ring,
-		veil = veil,
-		needle = needle,
 		label = label,
 		cdText = cdText,
-		charge = charge,
+		cooldown = cdRadial,
+		chargeRadial = chargeRadial,
 		keycap = key,
-		baseColor = color,
+		baseColor = fill,
+		cdRatio = 0,
+		cdActive = false,
 	}
+	Hud.layoutButton(btn, 60)
+	return btn
+end
+
+-- 준비되는 순간 테두리가 1회 굵어졌다 돌아온다(연속 펄스 아님)
+function Hud.readyPulse(btn)
+	local pulse = C.ReadyPulse
+	btn.pulseId = (btn.pulseId or 0) + 1
+	btn.pulses = (btn.pulses or 0) + 1
+	local id = btn.pulseId
+	btn.ring.Thickness = pulse.thick
+	pcall(function()
+		TweenService:Create(btn.ring, TweenInfo.new(pulse.down, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Thickness = OUT,
+		}):Play()
+	end)
+	task.delay(pulse.up + pulse.down + 0.03, function()
+		if btn.pulseId == id then
+			btn.ring.Thickness = OUT
+		end
+	end)
 end
 
 ----------------------------------------------------------------- 빌드
@@ -1086,7 +1047,7 @@ function Hud.build(parentGui)
 	gui.IgnoreGuiInset = false
 	gui.ResetOnSpawn = false
 	gui.DisplayOrder = 5
-	-- 형제끼리만 ZIndex 를 비교한다: 슬롯 태그/빛줄기(자식 ZIndex 3~20)가 설정 패널 위로 비치지 않게
+	-- 형제끼리만 ZIndex 를 비교한다
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = parentGui
 
@@ -1099,135 +1060,58 @@ function Hud.build(parentGui)
 	local refs = { gui = gui, root = root, rollToken = 0, metrics = nil }
 
 	-- 상태 패널: HP + ULT ------------------------------------------------
-	local statusPanel = frame(root, {
-		Name = "statusPanel",
-		BackgroundColor3 = COLORS.ink2,
-		BackgroundTransparency = 0.14,
-	})
-	corner(statusPanel, 12)
-	stroke(statusPanel, 2, COLORS.ink)
-	bevel(statusPanel, 4)
-
-	local hpBack = frame(statusPanel, {
-		Name = "HpBack",
-		Position = UDim2.new(0, 8, 0, 8),
-		Size = UDim2.new(1, -16, 0, 20),
-		BackgroundColor3 = COLORS.ink,
-	})
-	corner(hpBack, 7)
-	local hpFill = frame(hpBack, {
-		Name = "HpFill",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = COLORS.green,
-	})
-	corner(hpFill, 7)
-	vGradient(hpFill, Color3.fromRGB(180, 255, 190), Color3.fromRGB(52, 178, 84))
-	local hpText = textLabel(hpBack, {
-		Name = "HpText",
-		Size = UDim2.fromScale(1, 1),
-		TextSize = 12,
-		Text = "HP 100",
-	})
-	hpText.TextStrokeTransparency = 0.5
-
-	local ultBack = frame(statusPanel, {
-		Name = "UltBack",
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 8, 1, -8),
-		Size = UDim2.new(1, -16, 0, 18),
-		BackgroundColor3 = COLORS.ink,
-	})
-	corner(ultBack, 7)
-	local ultFill = frame(ultBack, {
-		Name = "UltFill",
-		Size = UDim2.fromScale(0, 1),
-		BackgroundColor3 = COLORS.yellow,
-	})
-	corner(ultFill, 7)
-	vGradient(ultFill, Color3.fromRGB(255, 246, 190), Color3.fromRGB(255, 168, 40))
-	local ultText = textLabel(ultBack, {
-		Name = "UltText",
-		Size = UDim2.fromScale(1, 1),
-		TextSize = 11,
-		Text = "ULT 0%",
-	})
-	ultText.TextStrokeTransparency = 0.5
-
+	local statusPanel, statusFace = plate(root, "statusPanel", COLORS.paper)
+	local function bar(parent, barName, fillColor, fillRatio)
+		local back = frame(parent, { Name = barName .. "Back", BackgroundColor3 = COLORS.ink })
+		corner(back, 6)
+		local fill = frame(back, {
+			Name = barName .. "Fill", Size = UDim2.fromScale(fillRatio, 1), BackgroundColor3 = fillColor,
+		})
+		corner(fill, 6)
+		local text = textLabel(back, { Name = barName .. "Text", Size = UDim2.fromScale(1, 1), TextColor3 = COLORS.paper, ZIndex = 3 })
+		text.TextStrokeTransparency = 0
+		text.TextStrokeColor3 = COLORS.ink
+		return back, fill, text
+	end
+	local hpBack, hpFill, hpText = bar(statusFace, "Hp", COLORS.teal, 1)
+	hpText.Text = "HP 100"
+	local ultBack, ultFill, ultText = bar(statusFace, "Ult", COLORS.gold, 0)
+	ultText.Text = "ULT 0%"
 	refs.statusPanel = statusPanel
-	refs.hpFill, refs.hpText = hpFill, hpText
-	refs.ultFill, refs.ultText = ultFill, ultText
-	refs.ultBack = ultBack
+	refs.hpBack, refs.hpFill, refs.hpText = hpBack, hpFill, hpText
+	refs.ultBack, refs.ultFill, refs.ultText = ultBack, ultFill, ultText
 
 	-- ROLL 타이머 ---------------------------------------------------------
-	local rollTimer = frame(root, {
-		Name = "rollTimer",
-		BackgroundColor3 = COLORS.cream,
-	})
-	corner(rollTimer, 14)
-	refs.rollStroke = stroke(rollTimer, 3, COLORS.ink)
-	refs.rollTimer = rollTimer
-	refs.rollLabel = textLabel(rollTimer, {
-		Name = "RollLabel",
-		Size = UDim2.new(1, 0, 1, -8),
-		Position = UDim2.new(0, 0, 0, -2),
-		Font = Enum.Font.FredokaOne,
-		Text = "ROLL 0:30",
-		TextColor3 = COLORS.ink,
-		TextSize = 16,
-	})
+	local rollTimer, rollFace, _, rollStroke = plate(root, "rollTimer", COLORS.paper)
+	refs.rollTimer, refs.rollFace, refs.rollStroke = rollTimer, rollFace, rollStroke
+	refs.rollLabel = textLabel(rollFace, { Name = "RollLabel", Text = "ROLL 0:30", ZIndex = 3 })
 	-- 3개 슬롯 핍(남은 시간이 줄면 왼쪽부터 채워진다)
 	refs.rollPips = {}
 	for i = 1, 3 do
-		local pip = frame(rollTimer, {
-			Name = "Pip" .. i,
-			AnchorPoint = Vector2.new(0, 1),
-			Position = UDim2.new(0, 8 + (i - 1) * 12, 1, -5),
-			Size = UDim2.fromOffset(9, 3),
-			BackgroundColor3 = COLORS.ink,
-			BackgroundTransparency = 0.55,
+		local pip = frame(rollFace, {
+			Name = "Pip" .. i, BackgroundColor3 = COLORS.ink, BackgroundTransparency = 0.55, ZIndex = 3,
 		})
 		corner(pip, 2)
 		refs.rollPips[i] = pip
 	end
 
 	-- KO 칩 ---------------------------------------------------------------
-	local koChip = frame(root, {
-		Name = "koChip",
-		BackgroundColor3 = COLORS.paper,
-	})
-	corner(koChip, 14)
-	stroke(koChip, 3, COLORS.ink)
-	bevel(koChip, 4, 0.55, 0.78)
+	local koChip, koFace = plate(root, "koChip", COLORS.paper)
 	refs.koChip = koChip
-	refs.koLabel = textLabel(koChip, {
-		Name = "KoLabel",
-		Size = UDim2.new(1, -6, 0.56, 0),
-		Position = UDim2.new(0, 3, 0.04, 0),
-		Font = Enum.Font.FredokaOne,
-		Text = "KO 0 · 0",
-		TextColor3 = COLORS.ink,
-		TextSize = 15,
-	})
+	refs.koLabel = textLabel(koFace, { Name = "KoLabel", Text = "KO 0 · 0", ZIndex = 3 })
 	-- 내 순위 요약("#4 / 16"): 순위표가 접혀 있어도 항상 보인다
-	refs.rankLabel = textLabel(koChip, {
-		Name = "RankLabel",
-		Size = UDim2.new(1, -6, 0.36, 0),
-		Position = UDim2.new(0, 3, 0.6, 0),
-		Font = Enum.Font.GothamBold,
-		Text = "#- / -",
-		TextColor3 = COLORS.turquoiseDark,
-		TextSize = 11,
-	})
+	refs.rankLabel = textLabel(koFace, { Name = "RankLabel", Text = "#- / -", ZIndex = 3 })
 
 	-- 슬롯 바 -------------------------------------------------------------
-	local slotBar = frame(root, {
-		Name = "slotBar",
-		BackgroundTransparency = 1,
-	})
-	refs.slotBar = slotBar
+	local slotBar = frame(root, { Name = "slotBar", BackgroundTransparency = 1 })
+	local barScale = Instance.new("UIScale")
+	barScale.Scale = 1
+	barScale.Parent = slotBar
+	refs.slotBar, refs.barScale = slotBar, barScale
 	refs.slotCards = {}
+	local M0 = Hud.metrics(nil, false)
 	for i = 1, Config.SlotRoll.SlotCount do
-		local card = buildSlotCard(slotBar, i, Hud.metrics(nil, false))
+		local card = buildSlotCard(slotBar, i, M0)
 		refs.slotCards[i] = card
 		refs["slotBtn" .. i] = card.button
 	end
@@ -1237,123 +1121,185 @@ function Hud.build(parentGui)
 	setCardActive(refs.slotCards[1], true)
 
 	-- 액션 버튼 5개 ---------------------------------------------------------
-	refs.attackButton = buildActionButton("attackButton", { parent = root, textSize = 17 }, "ATK", COLORS.red, COLORS.paper)
-	refs.skillButton = buildActionButton("skillButton", { parent = root, textSize = 15 }, "SKILL", COLORS.turquoise, COLORS.ink)
-	refs.ultButton = buildActionButton("ultButton", { parent = root, textSize = 16 }, "ULT", Color3.fromRGB(86, 90, 110), COLORS.paper)
-	refs.guardButton = buildActionButton("guardButton", { parent = root, textSize = 14 }, "BLOCK", COLORS.blue, COLORS.ink)
-	refs.dashButton = buildActionButton("dashButton", { parent = root, textSize = 14 }, "DASH", COLORS.cream, COLORS.ink)
-	refs.ultButton.charge.Visible = true
+	refs.attackButton = buildActionButton("attackButton", root, "ATK", COLORS.red, COLORS.paper)
+	refs.skillButton = buildActionButton("skillButton", root, "SKILL", COLORS.teal, COLORS.ink)
+	refs.ultButton = buildActionButton("ultButton", root, "ULT", COLORS.ink, COLORS.paper)
+	refs.guardButton = buildActionButton("guardButton", root, "BLOCK", COLORS.paper, COLORS.ink)
+	refs.dashButton = buildActionButton("dashButton", root, "DASH", COLORS.paper, COLORS.ink)
 
 	-- 중앙 배너 ------------------------------------------------------------
-	local banner = frame(root, {
-		Name = "banner",
-		BackgroundColor3 = COLORS.ink,
-		BackgroundTransparency = 0.12,
-		Visible = false,
-	})
-	corner(banner, 12)
-	stroke(banner, 2, COLORS.cream)
+	local banner, bannerFace = plate(root, "banner", COLORS.ink)
+	banner.Visible = false
 	refs.banner = banner
-	refs.bannerText = textLabel(banner, {
-		Name = "BannerText",
-		Size = UDim2.new(1, -12, 1, 0),
-		Position = UDim2.fromOffset(6, 0),
-		Font = Enum.Font.FredokaOne,
-		TextColor3 = COLORS.cream,
-		TextScaled = true,
+	refs.bannerText = textLabel(bannerFace, {
+		Name = "BannerText", Size = UDim2.fromScale(1, 1), TextColor3 = COLORS.paper, ZIndex = 3,
 	})
-	refs.bannerText.TextWrapped = true
 
 	-- 중앙 상태 문구(리스폰 등) ----------------------------------------------
-	local centerInfo = textLabel(root, {
-		Name = "centerInfo",
-		Font = Enum.Font.FredokaOne,
-		TextColor3 = COLORS.cream,
-		TextScaled = true,
-	})
-	centerInfo.TextStrokeTransparency = 0.25
+	local centerInfo = textLabel(root, { Name = "centerInfo", TextColor3 = COLORS.paper })
+	centerInfo.TextStrokeTransparency = 0
+	centerInfo.TextStrokeColor3 = COLORS.ink
 	refs.centerInfo = centerInfo
 
 	-- 콤보 카운터 ----------------------------------------------------------
-	local combo = textLabel(root, {
-		Name = "comboBox",
-		Font = Enum.Font.FredokaOne,
-		TextColor3 = COLORS.gold,
-		TextSize = 22,
-		Text = "",
-	})
-	combo.TextStrokeTransparency = 0.2
+	local combo = textLabel(root, { Name = "comboBox", TextColor3 = COLORS.gold, TextSize = C.ComboSize.min, Text = "" })
+	combo.TextStrokeTransparency = 0
+	combo.TextStrokeColor3 = COLORS.ink
 	refs.comboBox = combo
 	refs.comboCount = 0
 	refs.comboUntil = 0
 
 	-- ⚙ 설정 버튼 ----------------------------------------------------------
-	local gear = Instance.new("TextButton")
-	gear.Name = "settingsButton"
-	gear.AutoButtonColor = false
-	gear.BorderSizePixel = 0
-	gear.BackgroundColor3 = COLORS.ink2
-	gear.BackgroundTransparency = 0.12
-	gear.Font = Enum.Font.GothamBold
-	gear.Text = "⚙"
-	gear.TextSize = 22
-	gear.TextColor3 = COLORS.cream
-	gear.Parent = root
-	corner(gear, 12)
-	stroke(gear, 2, COLORS.ink)
-	pressFeel(gear)
-	refs.gearButton = gear
+	local gear, gearFace = plate(root, "settingsButton", COLORS.ink, RAD, true)
+	refs.gearButton, refs.gearFace = gear, gearFace
+	refs.gearLabel = textLabel(gearFace, {
+		Name = "Glyph", Size = UDim2.fromScale(1, 1), TextColor3 = COLORS.paper, Text = "⚙", TextSize = 22, ZIndex = 3,
+	})
 	gear.Activated:Connect(function()
 		Hud.toggleSettings(refs)
 	end)
 
 	-- 순위표(상위 N + 내 순위 줄) ---------------------------------------------
-	local board = frame(root, {
-		Name = "boardPanel",
-		BackgroundColor3 = COLORS.ink2,
-		BackgroundTransparency = 0.2,
-	})
-	corner(board, 10)
-	stroke(board, 2, COLORS.ink)
+	local board, boardFace = plate(root, "boardPanel", COLORS.paper)
 	refs.boardPanel = board
-	refs.boardHeader = textLabel(board, {
+	refs.boardHeader = textLabel(boardFace, {
 		Name = "Header",
 		Position = UDim2.fromOffset(8, 2),
-		Size = UDim2.new(1, -16, 0, 16),
-		TextSize = 11,
-		TextColor3 = COLORS.cream,
+		Size = UDim2.new(1, -16, 0, 18),
+		TextSize = 12,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = "RANKING",
 	})
 	refs.boardRows = {}
 	for i = 1, (Config.FFA.BoardRows or 5) + 1 do
-		local row = frame(board, {
-			Name = "Row" .. i,
-			BackgroundColor3 = COLORS.gold,
-			BackgroundTransparency = 1,
-			Visible = false,
+		local row = frame(boardFace, {
+			Name = "Row" .. i, BackgroundColor3 = COLORS.gold, BackgroundTransparency = 1, Visible = false,
 		})
 		corner(row, 5)
 		local rank = textLabel(row, {
-			Name = "Rank", Size = UDim2.new(0, 26, 1, 0), Position = UDim2.fromOffset(4, 0),
-			TextSize = 11, TextColor3 = COLORS.steel, TextXAlignment = Enum.TextXAlignment.Left,
+			Name = "Rank", Size = UDim2.new(0, 28, 1, 0), Position = UDim2.fromOffset(4, 0),
+			TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
 		})
-		local name = textLabel(row, {
-			Name = "Name", Size = UDim2.new(1, -66, 1, 0), Position = UDim2.fromOffset(30, 0),
-			TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
+		local nameLabel = textLabel(row, {
+			Name = "Name", Size = UDim2.new(1, -70, 1, 0), Position = UDim2.fromOffset(32, 0),
+			TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
 		})
 		local ko = textLabel(row, {
-			Name = "Ko", AnchorPoint = Vector2.new(1, 0), Size = UDim2.new(0, 32, 1, 0), Position = UDim2.new(1, -4, 0, 0),
-			TextSize = 11, TextColor3 = COLORS.gold, TextXAlignment = Enum.TextXAlignment.Right,
+			Name = "Ko", AnchorPoint = Vector2.new(1, 0), Size = UDim2.new(0, 34, 1, 0), Position = UDim2.new(1, -4, 0, 0),
+			TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right,
 		})
-		refs.boardRows[i] = { row = row, rank = rank, name = name, ko = ko }
+		refs.boardRows[i] = { row = row, rank = rank, name = nameLabel, ko = ko }
 	end
 
+	Hud.buildFeedback(refs)
 	Hud.buildSettings(refs)
 	return refs
 end
 
 ----------------------------------------------------------------- 레이아웃 적용
+local function putRect(inst, r)
+	inst.AnchorPoint = Vector2.new(0, 0)
+	inst.Position = UDim2.fromOffset(round(r.x), round(r.y))
+	inst.Size = UDim2.fromOffset(round(r.w), round(r.h))
+end
+
+-- 가운데 흐름 한 줄의 (x, 폭): 가운데 정렬을 기본으로, 버튼·⚙ 에 닿으면 폭을 줄이고, 그래도 좁으면 빈 구간으로 옮긴다
+local function flowRect(M, y, h, want)
+	local left, right = M.safe.x0, M.safe.x1
+	for _, r in ipairs(M.obstacles) do
+		if r.y < y + h + M.pad and y < r.y + r.h + M.pad then
+			if r.x + r.w / 2 > M.w / 2 then
+				right = math.min(right, r.x - M.pad)
+			else
+				left = math.max(left, r.x + r.w + M.pad)
+			end
+		end
+	end
+	local half = math.min(M.w / 2 - left, right - M.w / 2)
+	local width = math.min(want, 2 * half)
+	if width >= math.min(want, 120) then
+		return M.w / 2 - width / 2, width
+	end
+	width = math.max(60, math.min(want, right - left))
+	return left, width
+end
+
+-- 상태 패널 안쪽: HP 바 / ULT 바(높이는 패널 높이에서 나눈다), ROLL 핍, KO 칩 글자
+function Hud.layoutStatus(refs, M)
+	local pad = 6
+	local bh = math.floor((M.statusH - pad * 3) / 2)
+	local innerW = M.statusW - pad * 2
+	refs.statusBar = { w = innerW, h = bh, size = clamp(bh - 1, C.OddsMinText, 15) }
+	refs.hpBack.Position = UDim2.fromOffset(pad, pad)
+	refs.hpBack.Size = UDim2.fromOffset(innerW, bh)
+	refs.ultBack.Position = UDim2.fromOffset(pad, pad * 2 + bh)
+	refs.ultBack.Size = UDim2.fromOffset(innerW, bh)
+	fitCache[refs.hpText], fitCache[refs.ultText] = nil, nil
+	refs.hpText.TextSize, refs.ultText.TextSize = refs.statusBar.size, refs.statusBar.size
+
+	-- ROLL 타이머: 글자 위, 핍 아래
+	local labelH = M.timerH - 14
+	refs.rollLabel.Position = UDim2.fromOffset(4, 1)
+	refs.rollLabel.Size = UDim2.fromOffset(M.timerW - 8, labelH)
+	refs.rollBox = { w = M.timerW - 8, h = labelH, size = clamp(labelH - 2, C.OddsMinText, 18) }
+	fitCache[refs.rollLabel] = nil
+	refs.rollLabel.TextSize = refs.rollBox.size
+	for i, pip in ipairs(refs.rollPips) do
+		pip.Position = UDim2.fromOffset(round(M.timerW / 2) - 18 + (i - 1) * 13, M.timerH - 10)
+		pip.Size = UDim2.fromOffset(10, 4)
+	end
+
+	-- KO 칩: 위 KO · 연속 / 아래 #순위
+	local kh = M.koH - 8
+	refs.koBox = { w = M.koW - 8, h = math.floor(kh * 0.56), size = clamp(math.floor(kh * 0.5), C.OddsMinText, 18) }
+	refs.koLabel.Position = UDim2.fromOffset(4, 3)
+	refs.koLabel.Size = UDim2.fromOffset(M.koW - 8, refs.koBox.h)
+	refs.rankLabel.Position = UDim2.fromOffset(4, 3 + refs.koBox.h)
+	refs.rankLabel.Size = UDim2.fromOffset(M.koW - 8, kh - refs.koBox.h)
+	refs.rankBox = { w = M.koW - 8, h = kh - refs.koBox.h, size = clamp(kh - refs.koBox.h - 2, C.OddsMinText, 14) }
+	fitCache[refs.koLabel], fitCache[refs.rankLabel] = nil, nil
+	refs.koLabel.TextSize, refs.rankLabel.TextSize = refs.koBox.size, refs.rankBox.size
+end
+
+-- 롤 중 rollTimer 를 슬롯 바 위로 RollLiftTime 동안 밀어 올린다(끝나면 제자리). instant: 트윈 없이 바로.
+function Hud.setRollLift(refs, lifted, instant)
+	refs.rollLifted = lifted == true
+	local M = refs.metrics
+	if not M or not refs.rollTimer then
+		return
+	end
+	local goal = UDim2.fromOffset(round(M.timerX - M.timerW / 2), M.topY - (refs.rollLifted and M.rollLift or 0))
+	if instant then
+		refs.rollTimer.Position = goal
+		return
+	end
+	pcall(function()
+		TweenService:Create(refs.rollTimer, TweenInfo.new(C.RollLiftTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = goal,
+		}):Play()
+	end)
+end
+
+-- 롤 중 슬롯 바 전체를 RollZoom 배로 키워(작은 화면에서도 읽히게) 끝나면 되돌린다
+function Hud.setRollZoom(refs, zoomed, instant)
+	refs.rollZoomed = zoomed == true
+	local M = refs.metrics
+	if not M or not refs.barScale then
+		return
+	end
+	local goal = refs.rollZoomed and M.rollZoom or 1
+	if instant then
+		refs.barScale.Scale = goal
+		return
+	end
+	pcall(function()
+		local time = refs.rollZoomed and C.RollZoomIn or C.RollZoomOut
+		TweenService:Create(refs.barScale, TweenInfo.new(time, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Scale = goal,
+		}):Play()
+	end)
+end
+
 function Hud.applyLayout(refs, viewport, touch)
 	if not refs then
 		return nil
@@ -1369,105 +1315,71 @@ function Hud.applyLayout(refs, viewport, touch)
 	refs.keycapsOn = M.keycaps
 
 	-- 상단 한 줄
-	place(refs.statusPanel, 0, 0, M.side, M.topY, M.statusW, M.statusH)
-	place(refs.rollTimer, 0.5, 0, M.timerX - M.w / 2, M.topY, M.timerW, M.timerH)
-	place(refs.koChip, 1, 0, -M.side, M.topY, M.koW, M.koH)
+	putRect(refs.statusPanel, { x = M.safe.x0, y = M.topY, w = M.statusW, h = M.topH })
+	putRect(refs.rollTimer, { x = M.timerX - M.timerW / 2, y = M.topY, w = M.timerW, h = M.topH })
+	putRect(refs.koChip, { x = M.safe.x1 - M.koW, y = M.topY, w = M.koW, h = M.topH })
+	Hud.layoutStatus(refs, M)
 
-	-- 슬롯 바(상단 가운데)
-	place(refs.slotBar, 0.5, 0, 0, M.slotY, M.slotBarW, M.slotBarH)
+	-- 슬롯 바(상단 가운데). 가운데 기준이라 UIScale 확대가 제자리에서 커진다.
+	refs.slotBar.AnchorPoint = Vector2.new(0.5, 0.5)
+	refs.slotBar.Position = UDim2.fromOffset(round(M.w / 2), round(M.slotY + M.slotBarH / 2))
+	refs.slotBar.Size = UDim2.fromOffset(M.slotBarW, M.slotBarH)
 	for i, card in ipairs(refs.slotCards) do
+		local pos = M.cardPos[i]
 		card.button.Size = UDim2.fromOffset(M.cardW, M.cardH)
-		card.button.Position = UDim2.fromOffset(4 + (i - 1) * (M.cardW + M.cardGap) + M.cardW / 2, 4 + M.cardH / 2)
+		card.button.Position = UDim2.fromOffset(round(pos.x + M.cardW / 2), round(pos.y + M.cardH / 2))
 		if card.keycap then
 			card.keycap.Visible = M.keycaps
 		end
-		-- 안쪽 요소(브라켓 팔·릴·등급 줄·태그)도 새 카드 크기에 맞춘다
+		-- 안쪽 요소(이름·등급 줄·코드 칩)도 새 카드 크기에 맞춘다
 		Hud.layoutCard(card, M.cardW, M.cardH, M.keycaps)
 	end
+	-- 롤 중에 크기가 바뀌어도 확대·타이머 위치를 바로 맞춘다
+	Hud.setRollZoom(refs, refs.rollZoomed, true)
+	Hud.setRollLift(refs, refs.rollLifted, true)
 
 	-- 하단 액션 버튼
-	local function put(key, anchorX, anchorY, px, py, size)
-		local b = refs[key]
-		if not b then
-			return
-		end
-		place(b.button, anchorX, anchorY, px, py, size, size)
-	end
-	-- 중심 거리(오른쪽·아래 기준)로 두는 버튼: 터치 클러스터용
-	local function putCenter(key, spec)
-		put(key, 0.5, 0.5, -spec.fromRight + M.w * 0, -spec.fromBottom, spec.size)
+	for _, key in ipairs(DESKTOP_ORDER) do
 		local b = refs[key]
 		if b then
-			b.button.AnchorPoint = Vector2.new(0.5, 0.5)
-			b.button.Position = UDim2.new(1, -spec.fromRight, 1, -spec.fromBottom)
-		end
-	end
-
-	if M.mode == "desktop" then
-		-- 가운데 핫바: [DASH][BLOCK][ATK][SKILL][ULT]
-		local order = {
-			{ key = "dashButton", size = M.btnSmall },
-			{ key = "guardButton", size = M.btnSmall },
-			{ key = "attackButton", size = M.btn },
-			{ key = "skillButton", size = M.btn },
-			{ key = "ultButton", size = M.btn },
-		}
-		local total = 0
-		for _, item in ipairs(order) do
-			total = total + item.size
-		end
-		total = total + M.btnGap * (#order - 1)
-		local x = -total / 2
-		for _, item in ipairs(order) do
-			put(item.key, 0.5, 1, x + item.size / 2, -M.bottom, item.size)
-			x = x + item.size + M.btnGap
-		end
-	else
-		for key, spec in pairs(M.buttons) do
-			putCenter(key, spec)
-		end
-	end
-
-	-- 키캡 배지: PC 만 보인다(터치에는 키보드가 없다)
-	for _, key in ipairs({ "attackButton", "skillButton", "ultButton", "guardButton", "dashButton" }) do
-		local b = refs[key]
-		if b and b.keycap then
+			putRect(b.button, M.buttons[key])
+			Hud.layoutButton(b, M.buttons[key].w)
+			-- 키캡 배지: PC 만 보인다(터치에는 키보드가 없다)
 			b.keycap.Visible = M.keycaps
 		end
 	end
 
-	-- 배너 · 리스폰 문구 · 콤보 (가운데 세로 흐름). 터치 클러스터 쪽으로 번지지 않게 폭을 줄인다.
-	local function flowWidth(y, h, want)
-		local limit = M.w - M.side * 2
-		for _, r in ipairs(M.btnRects) do
-			if r.y < y + h + 4 and y < r.y + r.h + 4 and r.x > M.w / 2 then
-				limit = math.min(limit, 2 * (r.x - 8 - M.w / 2))
-			end
-		end
-		-- ⚙ 버튼과 같은 줄이면 좌우 대칭으로 줄여 겹치지 않게 한다
-		local g = M.gear
-		if g and g.y < y + h + 4 and y < g.y + g.h + 4 then
-			limit = math.min(limit, M.flowLimitW)
-		end
-		return math.max(60, math.min(want, limit))
+	-- 배너 · 리스폰 문구 · 콤보 (가운데 세로 흐름). 버튼·⚙ 쪽으로 번지지 않게 폭을 줄인다.
+	local bannerW = math.min(M.safe.x1 - M.safe.x0, math.max(M.slotBarW, 260))
+	local infoW = math.min(300, M.safe.x1 - M.safe.x0)
+	local bx, bw = flowRect(M, M.bannerY, M.bannerH, bannerW)
+	putRect(refs.banner, { x = bx, y = M.bannerY, w = bw, h = M.bannerH })
+	local bannerSize = clamp(M.bannerH - 14, C.OddsMinText, 22)
+	refs.bannerBox = { w = bw - 12, h = M.bannerH - 8, size = bannerSize }
+	refs.bannerText.Position = UDim2.fromOffset(6, 2)
+	refs.bannerText.Size = UDim2.fromOffset(bw - 12, M.bannerH - 8)
+	fitCache[refs.bannerText] = nil
+	refs.bannerText.TextSize = bannerSize
+	if refs.bannerText.Text ~= "" then
+		setFitText(refs.bannerText, refs.bannerText.Text, bannerSize, C.OddsMinText, refs.bannerBox.w, refs.bannerBox.h)
 	end
-	local bannerW = math.min(M.w - M.side * 2, M.slotBarW)
-	local infoW = math.min(300, M.w - M.side * 2)
-	place(refs.banner, 0.5, 0, 0, M.bannerY, flowWidth(M.bannerY, M.bannerH, bannerW), M.bannerH)
-	place(refs.centerInfo, 0.5, 0, 0, M.centerY, flowWidth(M.centerY, 28, infoW), 28)
-	place(refs.comboBox, 0.5, 0, 0, M.comboY, flowWidth(M.comboY, 26, infoW), 26)
+	local cx, cwid = flowRect(M, M.centerY, M.centerH, infoW)
+	putRect(refs.centerInfo, { x = cx, y = M.centerY, w = cwid, h = M.centerH })
+	refs.centerInfo.TextSize = clamp(M.centerH - 6, 14, 22)
+	local kx, kw = flowRect(M, M.comboY, M.comboH, infoW)
+	putRect(refs.comboBox, { x = kx, y = M.comboY, w = kw, h = M.comboH })
+	refs.comboBox.TextSize = clamp(refs.comboBox.TextSize, C.ComboSize.min, C.ComboSize.max)
 
 	-- ⚙ 버튼 · 순위표 · 설정 패널
-	if refs.gearButton then
-		place(refs.gearButton, 0, 0, M.gear.x, M.gear.y, M.gearSize, M.gearSize)
-		refs.gearButton.TextSize = math.max(18, math.floor(M.gearSize * 0.55))
-	end
+	putRect(refs.gearButton, M.gear)
+	refs.gearLabel.TextSize = math.max(18, math.floor(M.gearSize * 0.5))
 	Hud.layoutBoard(refs)
 	if refs.settingsPanel then
 		local panelW = math.min(M.w - 20, 460)
 		local panelH = math.min(M.h - 16, 470)
 		place(refs.settingsPanel, 0.5, 0.5, 0, 0, panelW, panelH)
 	end
+	Hud.layoutFeedback(refs)
 	return M
 end
 
@@ -1479,17 +1391,21 @@ function Hud.layoutBoard(refs)
 	end
 	local rowsShown = refs.boardRowsShown or 0
 	local height = M.boardHdr + rowsShown * M.boardRowH + 8
-	place(refs.boardPanel, 0, 0, M.board.x, M.board.y, M.boardW, height)
+	putRect(refs.boardPanel, { x = M.board.x, y = M.board.y, w = M.boardW, h = height })
 	refs.boardPanel.Visible = M.boardShown and rowsShown > 0
-	refs.boardHeader.TextSize = M.touch and 10 or math.max(11, math.floor(M.boardRowH * 0.6))
+	local size = clamp(M.boardRowH - 7, C.OddsMinText, 14)
+	refs.boardHeader.TextSize = size
+	local nameW = M.boardW - 8 - 4 - 28 - 34 - 8
+	refs.boardNameW = nameW
 	local topShown = refs.boardTopShown or 0
 	for i, r in ipairs(refs.boardRows) do
 		local slot = (i <= (Config.FFA.BoardRows or 5)) and i or (topShown + 1)
 		r.row.Position = UDim2.fromOffset(4, M.boardHdr + (slot - 1) * M.boardRowH)
 		r.row.Size = UDim2.new(1, -8, 0, M.boardRowH)
-		local size = M.touch and 10 or math.max(11, math.floor(M.boardRowH * 0.6))
+		r.name.Size = UDim2.new(1, -70, 1, 0)
 		r.rank.TextSize, r.name.TextSize, r.ko.TextSize = size, size, size
 	end
+	refs.boardSize = size
 end
 
 ----------------------------------------------------------------- 갱신
@@ -1535,8 +1451,10 @@ function Hud.applyAwaken(refs, me)
 				btn.ring.Color = aura
 				btn.awakened = true
 			elseif btn.awakened then
-				btn.label.Text = cell.default
 				btn.label.TextScaled = false
+				fitCache[btn.label] = nil
+				btn.label.TextSize = btn.labelSize or btn.label.TextSize
+				setBtnLabel(btn, cell.default)
 				btn.ring.Color = COLORS.ink
 				btn.awakened = false
 			end
@@ -1548,19 +1466,28 @@ function Hud.applyAwaken(refs, me)
 		local ratio = math.clamp(remain / duration, 0, 1)
 		-- 각성 중에도 궁 게이지가 다시 가득 차면 ULT READY 가 우선한다(궁은 실제로 쓸 수 있다).
 		-- 이때 바는 금색 가득, 텍스트는 READY + 각성 남은 시간, ULT 칸은 Hud.update 가 칠한 금색 "ULT!" 를 그대로 둔다.
+		local sb = refs.statusBar or { w = 100, h = 14, size = 12 }
 		if refs.ultReady then
-			refs.ultText.Text = string.format("ULT READY · %s %ds", gaugeName, math.ceil(remain))
+			-- 좁은 패널에서는 긴 문구가 안 들어가므로 짧은 후보로 내려간다(말줄임 없음)
+			setFitText(refs.ultText, {
+				string.format("ULT READY · %s %ds", gaugeName, math.ceil(remain)),
+				string.format("READY · %ds", math.ceil(remain)),
+			}, sb.size, C.OddsMinText, sb.w, sb.h)
 		else
-			refs.ultText.Text = string.format("%s %ds", gaugeName, math.ceil(remain))
+			setFitText(refs.ultText, {
+				string.format("%s %ds", gaugeName, math.ceil(remain)),
+				string.format("%ds", math.ceil(remain)),
+			}, sb.size, C.OddsMinText, sb.w, sb.h)
 			refs.ultFill.Size = UDim2.fromScale(ratio, 1)
 			refs.ultFill.BackgroundColor3 = aura
 			if ultBtn then
-				ultBtn.label.Text = string.format("%ds", math.ceil(remain))
+				setBtnLabel(ultBtn, string.format("%ds", math.ceil(remain)))
 				ultBtn.face.BackgroundColor3 = aura
 				ultBtn.baseColor = aura
 				ultBtn.label.TextColor3 = COLORS.ink
 				ultBtn.ring.Color = aura
-				ultBtn.charge.Size = UDim2.fromScale(1, ratio)
+				ultBtn.chargeRatio = ratio
+				ultBtn.chargeRadial.set(ratio)
 			end
 		end
 	end
@@ -1572,17 +1499,16 @@ function Hud.update(refs, state)
 	end
 	local me = state.me
 
-	-- 롤 타이머: 5초 이하면 골드로 점멸 + 핍이 왼쪽부터 사라진다
+	-- 롤 타이머: 5초 이하면 금색으로 점멸 + 핍이 왼쪽부터 사라진다
 	local rollIn = state.rollIn or Config.SlotRoll.Interval
-	refs.rollLabel.Text = formatRoll(rollIn)
+	local rb = refs.rollBox or { w = 66, h = 20, size = 14 }
+	setFitText(refs.rollLabel, formatRoll(rollIn), rb.size, C.OddsMinText, rb.w, rb.h)
 	local urgent = rollIn <= 5
 	if urgent then
 		local on = math.floor(clock() * 4) % 2 == 0
-		refs.rollTimer.BackgroundColor3 = on and COLORS.yellow or COLORS.cream
-		refs.rollStroke.Color = Hud.SLOT_FRAME_COLORS[3]
+		refs.rollFace.BackgroundColor3 = on and COLORS.gold or COLORS.paper
 	else
-		refs.rollTimer.BackgroundColor3 = COLORS.cream
-		refs.rollStroke.Color = COLORS.ink
+		refs.rollFace.BackgroundColor3 = COLORS.paper
 	end
 	refs.rollUrgent = urgent
 	local pipRatio = math.clamp(rollIn / math.max(1, Config.SlotRoll.Interval), 0, 1)
@@ -1597,29 +1523,37 @@ function Hud.update(refs, state)
 		return
 	end
 
+	local sb = refs.statusBar or { w = 100, h = 14, size = 12 }
 	local maxHp = math.max(1, me.maxHp or Config.FFA.MaxHP)
 	local hpRatio = math.clamp(me.hp / maxHp, 0, 1)
 	refs.hpFill.Size = UDim2.fromScale(hpRatio, 1)
-	refs.hpFill.BackgroundColor3 = hpRatio > 0.5 and COLORS.green or (hpRatio > 0.25 and COLORS.yellow or COLORS.red)
-	refs.hpText.Text = string.format("HP %d", me.hp)
+	refs.hpFill.BackgroundColor3 = hpRatio > 0.5 and COLORS.teal or (hpRatio > 0.25 and COLORS.gold or COLORS.red)
+	setFitText(refs.hpText, string.format("HP %d", me.hp), sb.size, C.OddsMinText, sb.w, sb.h)
 
 	local gaugeMax = Config.Combat.UltGaugeMax
 	local ult = math.clamp(me.ultGauge or 0, 0, gaugeMax)
 	local ready = ult >= gaugeMax
 	refs.ultFill.Size = UDim2.fromScale(ult / gaugeMax, 1)
-	refs.ultFill.BackgroundColor3 = ready and COLORS.gold or COLORS.yellow
-	refs.ultText.Text = ready and "ULT READY" or string.format("ULT %d%%", ult)
+	refs.ultFill.BackgroundColor3 = COLORS.gold
+	setFitText(refs.ultText, ready and "ULT READY" or string.format("ULT %d%%", ult), sb.size, C.OddsMinText, sb.w, sb.h)
 	refs.ultReady = ready
 
 	local ultBtn = refs.ultButton
-	ultBtn.label.Text = ready and "ULT!" or "ULT"
-	ultBtn.face.BackgroundColor3 = ready and COLORS.gold or Color3.fromRGB(86, 90, 110)
+	setBtnLabel(ultBtn, ready and "ULT!" or "ULT")
+	ultBtn.face.BackgroundColor3 = ready and COLORS.gold or COLORS.ink
 	ultBtn.baseColor = ultBtn.face.BackgroundColor3
 	ultBtn.label.TextColor3 = ready and COLORS.ink or COLORS.paper
-	ultBtn.ring.Color = ready and COLORS.gold or COLORS.ink
-	ultBtn.charge.Size = UDim2.fromScale(1, ult / gaugeMax)
+	ultBtn.ring.Color = COLORS.ink
+	ultBtn.chargeRatio = ult / gaugeMax
+	ultBtn.chargeRadial.set(ult / gaugeMax)
+	-- 궁이 준비되는 순간에만 테두리가 1회 굵어진다
+	if ready and not refs.ultWasReady then
+		Hud.readyPulse(ultBtn)
+	end
+	refs.ultWasReady = ready
 
-	refs.koLabel.Text = string.format("KO %d · %d", me.ko or 0, me.streak or 0)
+	local kb = refs.koBox or { w = 80, h = 18, size = 14 }
+	setFitText(refs.koLabel, string.format("KO %d · %d", me.ko or 0, me.streak or 0), kb.size, C.OddsMinText, kb.w, kb.h)
 	Hud.updateBoard(refs, state)
 
 	-- 슬롯 카드
@@ -1662,7 +1596,7 @@ function Hud.update(refs, state)
 		end
 	end
 
-	-- 스킬 버튼: 활성 슬롯 스킬 쿨다운(베일 + 바늘 + 초)
+	-- 스킬 버튼: 활성 슬롯 스킬 쿨다운(방사형 게이지 + 남은 초)
 	local activeSlot = me.activeSlot or 1
 	if activeSlot < 1 or activeSlot > #refs.slotCards then
 		activeSlot = 1
@@ -1672,23 +1606,25 @@ function Hud.update(refs, state)
 	local activeKit = activeCard and activeCard.kitId and KitTable.get(activeCard.kitId) or nil
 	local activeTotal = activeKit and activeKit.skill.cd or 1
 	local skillBtn = refs.skillButton
-	if activeRemain > 0.05 then
+	local cooling = activeRemain > 0.05
+	if cooling then
 		local ratio = math.clamp(activeRemain / activeTotal, 0, 1)
-		skillBtn.veil.Size = UDim2.fromScale(1, ratio)
-		skillBtn.needle.Visible = true
-		skillBtn.needle.Rotation = 360 * ratio
+		skillBtn.cdRatio = ratio
+		skillBtn.cooldown.set(ratio)
 		skillBtn.cdText.Text = string.format("%.1f", activeRemain)
-		skillBtn.label.Text = "SKILL"
-		skillBtn.face.BackgroundColor3 = COLORS.turquoiseDark
 	else
-		skillBtn.veil.Size = UDim2.fromScale(1, 0)
-		skillBtn.needle.Visible = false
-		skillBtn.needle.Rotation = 0
+		skillBtn.cdRatio = 0
+		skillBtn.cooldown.set(0)
 		skillBtn.cdText.Text = ""
-		skillBtn.label.Text = "SKILL"
-		skillBtn.face.BackgroundColor3 = COLORS.turquoise
 	end
-	skillBtn.baseColor = skillBtn.face.BackgroundColor3
+	-- 쿨다운이 끝나 다시 쓸 수 있게 되는 순간 테두리가 1회 굵어진다
+	if skillBtn.cdActive and not cooling then
+		Hud.readyPulse(skillBtn)
+	end
+	skillBtn.cdActive = cooling
+	setBtnLabel(skillBtn, "SKILL")
+	skillBtn.face.BackgroundColor3 = COLORS.teal
+	skillBtn.baseColor = COLORS.teal
 
 	-- 각성 모드: 위에서 쓴 SKILL 문구와 궁 바/ULT 칸을 각성 표시로 덮어쓴다(궁 게이지가 가득이면 READY 유지).
 	-- 끝나면 기본 문구로 되돌린다(ULT 칸은 위 update 가 매 프레임 다시 칠한다)
@@ -1722,8 +1658,7 @@ function Hud.registerHit(refs, count)
 	refs.comboUntil = clock() + 1.2
 	if refs.comboBox then
 		refs.comboBox.Text = refs.comboCount >= 2 and string.format("COMBO x%d", refs.comboCount) or ""
-		local size = 22 + math.min(12, refs.comboCount)
-		refs.comboBox.TextSize = size
+		refs.comboBox.TextSize = clamp(C.ComboSize.min + refs.comboCount, C.ComboSize.min, C.ComboSize.max)
 	end
 end
 
@@ -1812,41 +1747,20 @@ local function sparkle(refs, card, color, rarityId)
 	end
 end
 
--- 테두리 번쩍: 브라켓·하단 라인·헤어라인이 color 로 튀었다가 평상시 색으로 돌아온다(맥박/당첨 공용)
+-- 테두리 번쩍: 외곽선이 color 로 굵게 튀었다가 평상시(잉크 2px)로 돌아온다(맥박/당첨 공용)
 -- 도는 동안 card.flashing 이라 setCardActive 가 같은 속성을 덮어쓰지 않는다. 끝나면 현재 상태로 다시 맞춘다.
-local function setGoldGradients(card, on)
-	for _, g in ipairs(card.goldGradients) do
-		g.Enabled = on
-	end
-end
-
 local function borderFlash(card, color, peak, dur)
-	local thick, strokeAlpha, partAlpha, lineAlpha = restState(card)
 	local info = TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	card.borderId = card.borderId + 1
 	local id = card.borderId
 	card.flashing = true
-	setGoldGradients(card, false) -- 금빛 그라데이션 × 번쩍임 색이 곱해져 탁해지는 것을 막는다
 	card.frameStroke.Color = color
 	card.frameStroke.Thickness = peak
 	card.frameStroke.Transparency = 0
-	playTracked(card, card.frameStroke, info, {
-		Thickness = thick,
-		Transparency = strokeAlpha,
-		Color = card.strokeBase,
-	})
-	for _, part in ipairs(card.brackets) do
-		part.BackgroundColor3 = color
-		part.BackgroundTransparency = 0
-		playTracked(card, part, info, { BackgroundColor3 = card.partBase, BackgroundTransparency = partAlpha })
-	end
-	card.bottomLine.BackgroundColor3 = color
-	card.bottomLine.BackgroundTransparency = 0
-	playTracked(card, card.bottomLine, info, { BackgroundColor3 = card.partBase, BackgroundTransparency = lineAlpha })
+	playTracked(card, card.frameStroke, info, { Thickness = OUT, Color = COLORS.ink })
 	task.delay(dur + 0.03, function()
 		if card.borderId == id then
 			card.flashing = false
-			setGoldGradients(card, true)
 			applyRestBorder(card)
 		end
 	end)
@@ -1855,13 +1769,13 @@ end
 -- 카드 한 장이 "펑": 작게 시작 → 크게 튀어나옴 → 바운스로 안착(+ 기울기 흔들림, 흰 플래시, 충격 링)
 local function popCard(refs, card, color, token, rarityId)
 	local big = Config.Fx.RollPopScale
-	card.scale.Scale = 0.55
+	card.scale.Scale = 0.8
 	card.button.Rotation = (card.index % 2 == 0) and -7 or 7
 	card.flash.BackgroundTransparency = rarityId == "mythic" and 0.05 or 0.3
 	playTracked(card, card.scale, TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		Scale = big,
 	})
-	borderFlash(card, color, 4, 0.34)
+	borderFlash(card, color, 5, 0.34)
 	burst(refs, card, color)
 	sparkle(refs, card, color, rarityId)
 	task.delay(0.09, function()
@@ -1999,6 +1913,9 @@ function Hud.cancelRoll(refs)
 	end
 	local me = refs.lastMe
 	local synergy = me and me.synergy or {}
+	-- 롤 확대·타이머 올림도 즉시 원위치(재롤이면 playRoll 이 바로 다시 켠다)
+	Hud.setRollZoom(refs, false, true)
+	Hud.setRollLift(refs, false, true)
 	for i, card in ipairs(refs.slotCards) do
 		cancelTweens(card)
 		card.spinning = false
@@ -2011,7 +1928,6 @@ function Hud.cancelRoll(refs)
 		card.nameGhost.Position = UDim2.fromOffset(0, -card.reelH)
 		card.borderId = card.borderId + 1
 		card.flashing = false
-		setGoldGradients(card, true)
 		setCardActive(card, card.active, true)
 		if me then
 			-- 마지막 서버 상태의 슬롯으로 글자·태그를 되돌린다
@@ -2042,19 +1958,25 @@ function Hud.playRoll(refs, payload)
 		card.cooldown.Size = UDim2.fromScale(1, 0)
 		card.cdText.Text = ""
 		setSynergy(card, "")
-		setOdds(card, "")
-		card.rarityBar.BackgroundColor3 = Color3.fromRGB(120, 126, 146)
-		card.rarity.Text = ""
+		clearCardInfo(card)
 		-- 릴 초기화: 현재 글자가 y=0, 들어올 글자는 위(-H)에서 내려온다
 		card.reelPos = 0
 		card.name.Position = UDim2.fromOffset(0, 0)
 		card.nameGhost.Position = UDim2.fromOffset(0, -card.reelH)
 		local kit = KitTable.get(order[((card.index * 3) % #order) + 1])
-		card.nameGhost.Text = kit and kit.short or "—"
-		card.nameGhost.TextColor3 = kit and KitTable.rarityColor(kit.rarity) or COLORS.paper
+		card.nameGhost.Text = kit and kit.name or "—"
 		card.nameGhost.Visible = true
 	end
 	local sched = Hud.rollSchedule(payload.slots)
+	-- 롤 확대: 슬롯 바가 커지고(작은 화면에서도 읽힘) rollTimer 는 슬롯 바 위로 밀려 올라간다. 끝나면 되돌린다.
+	Hud.setRollZoom(refs, true)
+	Hud.setRollLift(refs, true)
+	task.delay(sched.settle + C.RollZoomHold, function()
+		if refs.rollToken == token then
+			Hud.setRollZoom(refs, false)
+			Hud.setRollLift(refs, false)
+		end
+	end)
 	local count = #refs.slotCards
 	local synergy = payload.synergy or {}
 	for i, card in ipairs(refs.slotCards) do
@@ -2065,7 +1987,7 @@ function Hud.playRoll(refs, payload)
 			local kitId = payload.slots[i]
 			local rarityId = payload.rarities and payload.rarities[i] or nil
 			-- 감속 정지: 지금 보이는 글자는 아래로 빠지고, 확정 글자가 위에서 Quad Out 으로 내려와 선다
-			local prevText, prevColor = card.name.Text, card.name.TextColor3
+			local prevText = card.name.Text
 			local curY = clamp(card.name.Position.Y.Offset, 0, card.reelH)
 			card.spinning = false
 			setCardContent(card, kitId, rarityId)
@@ -2073,7 +1995,6 @@ function Hud.playRoll(refs, payload)
 			local stopId = (card.reelStop or 0) + 1
 			card.reelStop = stopId
 			card.nameGhost.Text = prevText
-			card.nameGhost.TextColor3 = prevColor
 			card.nameGhost.Position = UDim2.fromOffset(0, curY)
 			card.nameGhost.Visible = true
 			card.name.Position = UDim2.fromOffset(0, curY - H)
@@ -2116,10 +2037,6 @@ function Hud.step(refs, dt)
 		return
 	end
 	refs.glowClock = (refs.glowClock or 0) + dt
-	if refs.ultButton and refs.ultReady then
-		local pulse = 0.5 + 0.5 * math.sin(refs.glowClock * 6)
-		refs.ultButton.ring.Thickness = 3 + pulse * 2
-	end
 	local order = KitTable.EnabledOrder
 	for _, card in ipairs(refs.slotCards) do
 		if card.spinning then
@@ -2129,13 +2046,11 @@ function Hud.step(refs, dt)
 				-- 한 칸 지남: 내려온 글자가 현재 글자가 되고, 위에서 다음 글자가 들어온다
 				card.reelPos = card.reelPos % H
 				card.name.Text = card.nameGhost.Text
-				card.name.TextColor3 = card.nameGhost.TextColor3
 				refs.spinIndex = ((refs.spinIndex or 0) % #order) + 1
 				local kit = KitTable.get(order[(refs.spinIndex + card.index) % #order + 1])
 				if kit then
-					card.nameGhost.Text = kit.short
-					card.nameGhost.TextColor3 = KitTable.rarityColor(kit.rarity)
-					card.rarityBar.BackgroundColor3 = KitTable.rarityColor(kit.rarity)
+					card.nameGhost.Text = kit.name
+					card.band.BackgroundColor3 = KitTable.rarityColor(kit.rarity)
 				end
 			end
 			card.name.Position = UDim2.fromOffset(0, card.reelPos)
@@ -2145,6 +2060,19 @@ function Hud.step(refs, dt)
 end
 
 ----------------------------------------------------------------- 순위표 갱신
+-- 한 줄 글자를 상자에 맞춘다: 크기를 줄이고, 최소 크기에서도 넘치면 글자를 잘라낸다(말줄임 없음)
+local function fitOneLine(label, text, maxSize, minSize, maxW, maxH)
+	local shown = tostring(text or "")
+	local size, ok = fitSize({ shown }, maxSize, minSize, maxW, maxH, 1)
+	while not ok and #shown > 1 do
+		shown = string.sub(shown, 1, (utf8.offset(shown, -1) or #shown) - 1)
+		size, ok = fitSize({ shown }, maxSize, minSize, maxW, maxH, 1)
+	end
+	label.Text = shown
+	label.TextSize = size
+end
+Hud.fitOneLine = fitOneLine
+
 -- 상위 N명 + (내가 밖이면) 내 순위 한 줄. 서버가 board 를 N명으로 잘라 보내므로 24명이어도 행 수는 N+1 이다.
 function Hud.updateBoard(refs, state)
 	if not refs or not refs.boardRows then
@@ -2154,7 +2082,14 @@ function Hud.updateBoard(refs, state)
 	local limit = Config.FFA.BoardRows or 5
 	local list = state.board or {}
 	local myRank = me and me.rank or nil
-	refs.rankLabel.Text = myRank and string.format("#%d / %d", myRank, math.max(myRank, state.count or myRank)) or "#- / -"
+	local rk = refs.rankBox or { w = 76, h = 14, size = 12 }
+	setFitText(refs.rankLabel,
+		myRank and string.format("#%d / %d", myRank, math.max(myRank, state.count or myRank)) or "#- / -",
+		rk.size, C.OddsMinText, rk.w, rk.h)
+	local nameW, nameSize = refs.boardNameW or 80, refs.boardSize or 12
+	local function setName(label, text)
+		fitOneLine(label, text, nameSize, C.OddsMinText, nameW, refs.metrics and refs.metrics.boardRowH or 18)
+	end
 
 	local topShown, meInTop = 0, false
 	for i = 1, limit do
@@ -2163,10 +2098,10 @@ function Hud.updateBoard(refs, state)
 			topShown = i
 			r.row.Visible = true
 			r.rank.Text = tostring(i)
-			r.name.Text = entry.name
+			setName(r.name, entry.name)
 			r.ko.Text = tostring(entry.ko)
-			r.row.BackgroundTransparency = entry.isMe and 0.7 or 1
-			r.name.TextColor3 = entry.isMe and COLORS.gold or (entry.isBot and COLORS.steel or COLORS.paper)
+			r.row.BackgroundTransparency = entry.isMe and 0.2 or 1
+			r.name.TextColor3 = COLORS.ink
 			meInTop = meInTop or entry.isMe == true
 		else
 			r.row.Visible = false
@@ -2180,8 +2115,8 @@ function Hud.updateBoard(refs, state)
 		extra.rank.Text = "#" .. tostring(myRank)
 		extra.name.Text = "YOU"
 		extra.ko.Text = tostring(me.ko or 0)
-		extra.row.BackgroundTransparency = 0.7
-		extra.name.TextColor3 = COLORS.gold
+		extra.row.BackgroundTransparency = 0.2
+		extra.name.TextColor3 = COLORS.ink
 	elseif extra then
 		extra.row.Visible = false
 	end
@@ -2254,7 +2189,7 @@ local function settingsButton(parent, props)
 	b.AutoButtonColor = false
 	b.BorderSizePixel = 0
 	b.BackgroundColor3 = COLORS.ink
-	b.Font = Enum.Font.GothamBold
+	b.Font = FONT
 	b.TextSize = 13
 	b.TextColor3 = COLORS.paper
 	b.Text = ""
@@ -2467,7 +2402,19 @@ function Hud.banner(refs, text, seconds, color)
 		return
 	end
 	refs.banner.Visible = true
-	refs.bannerText.Text = text
+	local box = refs.bannerBox or { w = 200, h = 30, size = 18 }
+	-- 최소 크기에서도 한 줄에 안 들어가면 뒤쪽 단어(이름 등)부터 떼어 낸다(말줄임표 금지)
+	local words = {}
+	for word in tostring(text):gmatch("%S+") do
+		words[#words + 1] = word
+	end
+	while #words > 1 and measureText(table.concat(words, " "), C.OddsMinText, 100000) > box.w do
+		words[#words] = nil
+	end
+	if #words >= 1 and #words < select(2, tostring(text):gsub("%S+", "")) then
+		text = table.concat(words, " ")
+	end
+	setFitText(refs.bannerText, text, box.size, C.OddsMinText, box.w, box.h)
 	if color then
 		refs.bannerText.TextColor3 = color
 	end
@@ -2478,6 +2425,252 @@ function Hud.banner(refs, text, seconds, color)
 			refs.banner.Visible = false
 		end
 	end)
+end
+
+----------------------------------------------------------------- 피드백 레이어 (연출 전용 · 판정은 서버)
+function Hud.buildFeedback(refs)
+	local root = refs.root
+	local HM = C.HitMarker
+	-- 내 타격: 화면 가운데 X 마커
+	local marker = frame(root, {
+		Name = "hitMarker", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(HM.size, HM.size), BackgroundTransparency = 1, Visible = false, ZIndex = 20,
+	})
+	local markerScale = Instance.new("UIScale")
+	markerScale.Parent = marker
+	local reach = HM.size * 0.3
+	for i, sign in ipairs({ { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } }) do
+		local arm = frame(marker, {
+			Name = "Arm" .. i, AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, sign[1] * reach, 0.5, sign[2] * reach),
+			Size = UDim2.fromOffset(HM.arm, HM.thick), BackgroundColor3 = COLORS.paper,
+			Rotation = (sign[1] * sign[2] > 0) and 45 or -45, ZIndex = 20,
+		})
+		corner(arm, 2)
+		stroke(arm, HM.outline, COLORS.ink)
+	end
+	refs.hitMarker, refs.hitMarkerScale, refs.hitMarkerCount = marker, markerScale, 0
+
+	-- 피격: 화면 가장자리를 따라 그려지는 방향 호(조각 N개)
+	local arcHolder = frame(root, {
+		Name = "hitArc", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, ZIndex = 19,
+	})
+	refs.hitArc, refs.hitArcSegs, refs.hitArcStrokes, refs.hitArcCount = arcHolder, {}, {}, 0
+	for i = 1, C.HitArc.segments do
+		local seg = frame(arcHolder, {
+			Name = "Seg" .. i, AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = COLORS.red, ZIndex = 19,
+		})
+		corner(seg, 3)
+		refs.hitArcSegs[i] = seg
+		refs.hitArcStrokes[i] = stroke(seg, 1, COLORS.ink)
+	end
+
+	-- 스킬 사용: 버튼 위에 뜨는 스킬명 칩
+	local chip, chipFace = plate(root, "skillName", COLORS.paper, 8)
+	chip.Visible = false
+	chip.ZIndex = 18
+	refs.skillChip = chip
+	refs.skillChipLabel = textLabel(chipFace, { Name = "SkillText", Size = UDim2.fromScale(1, 1), ZIndex = 3 })
+	refs.skillNameCount = 0
+
+	-- 사망: 킬캠(화면 어둡게 + KILLED BY 패널)
+	local dim = frame(root, {
+		Name = "killcamDim", Size = UDim2.fromScale(1, 1), BackgroundColor3 = COLORS.ink,
+		BackgroundTransparency = 1, Visible = false, ZIndex = 22, Active = false,
+	})
+	local panel, face = plate(root, "killcamPanel", COLORS.paper)
+	panel.Visible = false
+	panel.ZIndex = 24
+	local strip = frame(face, { Name = "Strip", BackgroundColor3 = COLORS.ink, ZIndex = 3 })
+	corner(strip, 6)
+	local stripLabel = textLabel(strip, {
+		Name = "KilledBy", Size = UDim2.fromScale(1, 1), TextColor3 = COLORS.gold, Text = "KILLED BY", ZIndex = 4,
+	})
+	local nameLabel = textLabel(face, { Name = "KillerName", ZIndex = 3 })
+	local kitLabel = textLabel(face, { Name = "KillerKit", ZIndex = 3 })
+	refs.killcam = { dim = dim, panel = panel, strip = strip, stripLabel = stripLabel, name = nameLabel, kit = kitLabel, token = 0, count = 0 }
+end
+
+function Hud.layoutFeedback(refs)
+	local M = refs.metrics
+	if not M or not refs.hitMarker then
+		return
+	end
+	-- 화면 정중앙(상단바 인셋만큼 HUD 영역이 아래로 밀려 있다)
+	local inset = M.rawH - M.h
+	refs.hitMarker.Position = UDim2.new(0.5, 0, 0.5, -round(inset / 2))
+	local K = C.KillCam
+	local kc = refs.killcam
+	local pw = math.min(K.panelW, M.safe.x1 - M.safe.x0)
+	local ph = K.panelH
+	kc.box = { w = pw, h = ph }
+	kc.panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	kc.panel.Position = UDim2.new(0.5, 0, 0.38, 0)
+	kc.panel.Size = UDim2.fromOffset(pw, ph)
+	local stripH = math.floor(ph * 0.26)
+	kc.strip.Position = UDim2.fromOffset(6, 6)
+	kc.strip.Size = UDim2.fromOffset(pw - 12, stripH)
+	kc.stripLabel.TextSize = clamp(stripH - 6, C.OddsMinText, 16)
+	local nameH = math.floor(ph * 0.34)
+	kc.nameBox = { w = pw - 16, h = nameH, size = clamp(nameH - 4, 14, 26) }
+	kc.name.Position = UDim2.fromOffset(8, 6 + stripH + 4)
+	kc.name.Size = UDim2.fromOffset(pw - 16, nameH)
+	local kitH = ph - (6 + stripH + 4 + nameH) - 8
+	kc.kitBox = { w = pw - 16, h = kitH, size = clamp(kitH - 2, C.OddsMinText, 16) }
+	kc.kit.Position = UDim2.fromOffset(8, 6 + stripH + 4 + nameH)
+	kc.kit.Size = UDim2.fromOffset(pw - 16, kitH)
+end
+
+-- 카메라 앞(fx, fz)을 위로 둔 화면 각도(도, 시계 방향 +, 0=정면 위 · 90=오른쪽 · 180=뒤). 방향 (dx, dz) 이 0 이면 nil.
+function Hud.bearing(fx, fz, dx, dz)
+	local fl, dl = math.sqrt(fx * fx + fz * fz), math.sqrt(dx * dx + dz * dz)
+	if fl < 1e-4 or dl < 1e-4 then
+		return nil
+	end
+	fx, fz, dx, dz = fx / fl, fz / fl, dx / dl, dz / dl
+	-- 카메라 오른쪽 = (-fz, fx)
+	local forward = dx * fx + dz * fz
+	local right = dx * -fz + dz * fx
+	return math.deg(math.atan2(right, forward))
+end
+
+-- 내 타격: 중앙 히트마커 Config.Hud.HitMarker.life 초
+function Hud.hitMarker(refs)
+	if not refs or not refs.hitMarker then
+		return
+	end
+	local HM = C.HitMarker
+	refs.hitMarkerToken = (refs.hitMarkerToken or 0) + 1
+	local token = refs.hitMarkerToken
+	refs.hitMarkerCount = (refs.hitMarkerCount or 0) + 1
+	refs.hitMarker.Visible = true
+	refs.hitMarkerScale.Scale = HM.pop
+	pcall(function()
+		TweenService:Create(refs.hitMarkerScale, TweenInfo.new(HM.life, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Scale = 1,
+		}):Play()
+	end)
+	task.delay(HM.life, function()
+		if refs.hitMarkerToken == token then
+			refs.hitMarker.Visible = false
+		end
+	end)
+end
+
+-- 피격: bearing(도) 방향의 화면 가장자리에 span(120°) 짜리 호를 life(0.5초) 동안 그린다
+function Hud.hitArc(refs, bearing)
+	if not refs or not refs.hitArcSegs or type(bearing) ~= "number" then
+		return
+	end
+	local A = C.HitArc
+	local M = refs.metrics
+	local w, h = M and M.w or 960, M and M.h or 540
+	local n = #refs.hitArcSegs
+	local rx, ry = (0.5 - A.edge) * w, (0.5 - A.edge) * h
+	local step = math.rad(A.span) / math.max(1, n - 1)
+	refs.hitArcToken = (refs.hitArcToken or 0) + 1
+	local token = refs.hitArcToken
+	refs.hitArcCount = (refs.hitArcCount or 0) + 1
+	refs.hitArcBearing = bearing
+	local info = TweenInfo.new(A.life, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	for i, seg in ipairs(refs.hitArcSegs) do
+		local phi = math.rad(bearing) - math.rad(A.span) / 2 + (i - 1) * step
+		-- 화면 가장자리 타원 위의 점과 접선
+		local tx, ty = math.cos(phi) * rx, math.sin(phi) * ry
+		seg.Position = UDim2.new(0.5, math.sin(phi) * rx, 0.5, -math.cos(phi) * ry)
+		seg.Size = UDim2.fromOffset(math.max(6, math.ceil(math.sqrt(tx * tx + ty * ty) * step * 1.25)), A.thick)
+		seg.Rotation = math.deg(math.atan2(ty, tx))
+		seg.BackgroundTransparency = 0.05
+		refs.hitArcStrokes[i].Transparency = 0
+		pcall(function()
+			TweenService:Create(seg, info, { BackgroundTransparency = 1 }):Play()
+			TweenService:Create(refs.hitArcStrokes[i], info, { Transparency = 1 }):Play()
+		end)
+	end
+	refs.hitArc.Visible = true
+	task.delay(A.life, function()
+		if refs.hitArcToken == token then
+			refs.hitArc.Visible = false
+		end
+	end)
+end
+
+-- 스킬 사용: 해당 버튼 위에 스킬명을 SkillName.life 초 동안 띄운다(안전 영역 안으로 맞춘다)
+function Hud.skillName(refs, key, text)
+	local M = refs and refs.metrics
+	local rect = M and M.buttons[key]
+	if not rect or not refs.skillChip or not text or text == "" then
+		return
+	end
+	local S = C.SkillName
+	local size = clamp(round(rect.w * 0.26), S.minSize, S.maxSize)
+	local width = math.min(M.safe.x1 - M.safe.x0, math.ceil(measureText(text, size, 100000)) + 20)
+	local height = size + 12
+	local x = clamp(rect.x + rect.w / 2 - width / 2, M.safe.x0, M.safe.x1 - width)
+	local y = math.max(0, rect.y - height - 8)
+	refs.skillNameToken = (refs.skillNameToken or 0) + 1
+	local token = refs.skillNameToken
+	refs.skillNameCount = (refs.skillNameCount or 0) + 1
+	local chip = refs.skillChip
+	chip.Size = UDim2.fromOffset(width, height)
+	chip.Position = UDim2.fromOffset(round(x), round(y + S.rise))
+	refs.skillChipLabel.Text = text
+	refs.skillChipLabel.TextSize = size
+	chip.Visible = true
+	refs.skillChipRect = { x = round(x), y = round(y), w = width, h = height }
+	pcall(function()
+		TweenService:Create(chip, TweenInfo.new(S.life, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.fromOffset(round(x), round(y)),
+		}):Play()
+	end)
+	task.delay(S.life, function()
+		if refs.skillNameToken == token then
+			chip.Visible = false
+		end
+	end)
+end
+
+-- 사망: 킬캠 KillCam.life 초 + KILLED BY 이름·키트. info = { name, kitId } (없으면 THE ARENA)
+function Hud.killcam(refs, info)
+	local kc = refs and refs.killcam
+	if not kc then
+		return
+	end
+	local K = C.KillCam
+	info = info or {}
+	local box = kc.nameBox or { w = 200, h = 24, size = 20 }
+	fitOneLine(kc.name, (info.name and info.name ~= "") and info.name or "THE ARENA", box.size, C.OddsMinText, box.w, box.h)
+	local kit = info.kitId and KitTable.get(info.kitId) or nil
+	local kb = kc.kitBox or { w = 200, h = 16, size = 14 }
+	fitOneLine(kc.kit, kit and string.format("%s · %s", kit.name, kit.code or "") or "", kb.size, C.OddsMinText, kb.w, kb.h)
+	kc.token = kc.token + 1
+	kc.count = kc.count + 1
+	local token = kc.token
+	kc.dim.Visible = true
+	kc.dim.BackgroundTransparency = K.dim
+	kc.panel.Visible = true
+	-- 끝나기 직전 0.3초 동안 어둠이 걷힌다
+	pcall(function()
+		TweenService:Create(kc.dim, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, K.life - 0.3), {
+			BackgroundTransparency = 1,
+		}):Play()
+	end)
+	task.delay(K.life, function()
+		if kc.token == token then
+			kc.dim.Visible = false
+			kc.panel.Visible = false
+		end
+	end)
+end
+
+-- 킬캠 해제(리스폰·라운드 리셋)
+function Hud.cancelKillcam(refs)
+	local kc = refs and refs.killcam
+	if kc then
+		kc.token = kc.token + 1
+		kc.dim.Visible = false
+		kc.panel.Visible = false
+	end
 end
 
 return Hud

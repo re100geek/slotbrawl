@@ -111,6 +111,8 @@ end
 player.CharacterAdded:Connect(function(character)
 	cutscene.abort()
 	Hud.cancelRoll(refs)
+	Hud.cancelKillcam(refs)
+	fx.cancelKillCam()
 	task.wait(0.2)
 	setupCamera()
 	watchCharacter(character)

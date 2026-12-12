@@ -112,6 +112,7 @@ function Fx.new(refs)
 	local timeScale = 1
 	local punchVec = Vector3.new(0, 0, 0)
 	local finishCam = nil
+	local killCamState = nil -- 킬캠: { age, target }
 	self.stats = { shakes = 0, hitstops = 0, debrisPeak = 0, impactFrames = 0, slams = 0, shatters = 0, finishers = 0, punches = 0, wallPins = 0 }
 
 	function self.shake(amount, fov)
@@ -640,6 +641,15 @@ function Fx.new(refs)
 	end
 
 	-- 피니셔 그랩 카메라: 추적 카메라를 유지한 채 푸시인 + 살짝 기울기(컷씬 카메라 권한은 쓰지 않는다)
+	-- 킬캠 카메라: Config.Hud.KillCam.life 초 동안 때린 쪽(target)으로 카메라를 돌린다(없으면 FOV 만 조인다)
+	function self.killCam(target)
+		killCamState = { age = 0, target = target }
+	end
+
+	function self.cancelKillCam()
+		killCamState = nil
+	end
+
 	function self.finishCam()
 		finishCam = { age = 0, side = math.random() < 0.5 and 1 or -1 }
 	end
@@ -1054,6 +1064,12 @@ function Fx.new(refs)
 					end
 				end
 			end
+			if killCamState then
+				killCamState.age = killCamState.age + dt
+				if killCamState.age >= Config.Hud.KillCam.life then
+					killCamState = nil
+				end
+			end
 			local locked = false
 			pcall(function()
 				locked = self.cameraLocked ~= nil and self.cameraLocked() == true
@@ -1077,6 +1093,17 @@ function Fx.new(refs)
 						* CFrame.Angles(0, 0, math.rad(Config.Fx.FinisherTilt * k * finishCam.side))
 				else
 					camera.FieldOfView = baseFov + fovOffset
+				end
+				if killCamState then
+					local K = Config.Hud.KillCam
+					local u = math.min(1, killCamState.age / K.life)
+					local k = math.sin(math.pi * u) -- 들어갔다 나오는 곡선(끝날 때 원래 시점)
+					camera.FieldOfView = baseFov + fovOffset - K.zoom * k
+					local target = killCamState.target
+					if target then
+						local here = camera.CFrame.Position
+						camera.CFrame = camera.CFrame:Lerp(CFrame.lookAt(here, target), K.turn * k)
+					end
 				end
 				if punchVec.Magnitude > 0 then
 					camera.CFrame = camera.CFrame + punchVec
@@ -1193,8 +1220,22 @@ function Fx.new(refs)
 			end
 			if mine then
 				Hud.registerHit(refs, 1)
+				Hud.hitMarker(refs) -- 내 타격: 화면 중앙 히트마커
 			end
 			if payload.victim == localId then
+				-- 피격: 때린 쪽 화면 가장자리에 방향 호(카메라 앞을 위로 둔 각도)
+				local okArc, bearing = pcall(function()
+					local cam = workspace.CurrentCamera
+					local dir = toVec(payload.direction, nil)
+					if not cam or not dir then
+						return nil
+					end
+					local look = cam.CFrame.LookVector
+					return Hud.bearing(look.X, look.Z, -dir.X, -dir.Z)
+				end)
+				if okArc and bearing then
+					Hud.hitArc(refs, bearing)
+				end
 				self.flashColor(Color3.fromRGB(255, 90, 70), tier == "light" and 0.14 or 0.3)
 				if payload.amount and payload.amount > 0 then
 					self.say("-" .. tostring(payload.amount), Hud.COLORS.red, 0.5)
@@ -1219,6 +1260,9 @@ function Fx.new(refs)
 			local color = kit and kit.color or Color3.fromRGB(255, 255, 255)
 			if not far then
 				self.charge(position, color, payload.windup)
+			end
+			if localId ~= nil and payload.id == localId and kit and kit.skill then
+				Hud.skillName(refs, "skillButton", kit.skill.name) -- 내 스킬: 버튼 위에 스킬명 0.8초
 			end
 			self.sfx("swing", position, relevance(payload.id, nil, position), 0.7)
 		elseif kind == "block" then
@@ -1328,6 +1372,9 @@ function Fx.new(refs)
 			if payload.victim == localId then
 				self.flashColor(Color3.fromRGB(20, 20, 30), 0.55)
 				self.say("KO!", Hud.COLORS.red, 1.2)
+				-- 킬캠: 1.5초 동안 KILLED BY 이름·키트 + 카메라가 때린 쪽을 돌아본다
+				Hud.killcam(refs, { name = payload.killerName, kitId = payload.killerKit })
+				self.killCam(payload.killerPosition and toVec(payload.killerPosition, nil) or nil)
 			end
 		end
 	end

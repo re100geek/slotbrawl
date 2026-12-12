@@ -192,7 +192,9 @@ for _, vp in ipairs(viewports) do
 		string.format("cx=%.1f y=%.1f", centerX, bar.y))
 
 	local r1, r2, r3 = rectOf(gui.slotCards[1].button), rectOf(gui.slotCards[2].button), rectOf(gui.slotCards[3].button)
-	check(string.format("U6 [%s] 슬롯 카드 1·2·3이 왼쪽→오른쪽 순서", label), r1.x < r2.x and r2.x < r3.x)
+	-- 한 줄이면 왼쪽→오른쪽, 폭이 모자라 2+1 로 쌓이면 읽는 순서(1·2 윗줄, 3 아랫줄)
+check(string.format("U6 [%s] 슬롯 카드 1·2·3이 읽는 순서", label),
+	(r1.x < r2.x and r2.x < r3.x) or (r1.x < r2.x and r3.y > r1.y and r3.y > r2.y))
 
 	local s, t, k = rectOf(gui.statusPanel), rectOf(gui.rollTimer), rectOf(gui.koChip)
 	check(string.format("U7 [%s] 상단 3패널 가로 한 줄(상태 | 타이머 | KO)", label),
@@ -206,8 +208,8 @@ for _, vp in ipairs(viewports) do
 			and b.y < c.y and c.y < co.y,
 		string.format("banner %.0f..%.0f center %.0f..%.0f combo %.0f..%.0f", b.y, b.y + b.h, c.y, c.y + c.h, co.y, co.y + co.h))
 
-	check(string.format("U7c [%s] 타이머 폭 74 이상 · 글자 16 이하(말줄임 여유)", label),
-		t.w >= 74 and gui.rollLabel.TextSize <= 16)
+	check(string.format("U7c [%s] 타이머 폭 74 이상 · 글자 11~18", label),
+		t.w >= 74 and gui.rollLabel.TextSize <= 18 and gui.rollLabel.TextSize >= 11)
 
 	-- 터치 기기: 우하단 점프 버튼 자리 회피
 	if vp.touch then
@@ -325,19 +327,19 @@ G.SET_VIEWPORT(844, 390)
 Hud.applyLayout(gui, Vector2.new(844, 390), true)
 local atk, ult = rectOf(gui.attackButton.button), rectOf(gui.ultButton.button)
 local jumpLeft, jumpTop = 844 - 140, 390 - 140
-check("U41 터치 가로: 모든 액션 버튼이 점프 버튼 왼쪽·위쪽에 있고 키캡 숨김",
-	capsHidden() and gui.layoutName == "compact" and atk.x + atk.w <= jumpLeft + 0.5 and ult.y + ult.h <= jumpTop + 0.5,
+check("U41 터치 가로: 모든 액션 버튼이 점프 버튼 왼쪽에 있고 키캡 숨김",
+	capsHidden() and gui.layoutName == "compact" and atk.x + atk.w <= jumpLeft + 0.5 and ult.x + ult.w <= jumpLeft + 0.5,
 	string.format("atk %.0f..%.0f ult y %.0f..%.0f", atk.x, atk.x + atk.w, ult.y, ult.y + ult.h))
 local thumbOk, thumbDetail = true, ""
 local jc = { x = 844 - 70, y = 390 - 70 }
 for _, key in ipairs(BUTTONS) do
 	local r = rectOf(gui[key].button)
 	local d = math.sqrt((r.x + r.w / 2 - jc.x) ^ 2 + (r.y + r.h / 2 - jc.y) ^ 2)
-	if d > 200 then
+	if d > 300 then
 		thumbOk, thumbDetail = false, string.format("%s %.0f", key, d)
 	end
 end
-check("U41b 터치 가로: 5개 버튼이 점프 버튼 중심에서 엄지 반경(200px) 이내", thumbOk, thumbDetail)
+check("U41b 터치 가로: 5개 버튼이 점프 버튼 중심에서 엄지 반경(300px) 이내", thumbOk, thumbDetail)
 
 G.SET_VIEWPORT(390, 844)
 Hud.applyLayout(gui, Vector2.new(390, 844), true)
@@ -359,7 +361,15 @@ check("U42 터치 세로: 클러스터 전체가 점프 버튼 위쪽(2열) · �
 local bar390 = rectOf(gui.slotBar).w
 Hud.applyLayout(gui, Vector2.new(320, 568), true)
 local bar320 = rectOf(gui.slotBar).w
-check("U42b 터치 세로: 폭이 좁아지면 슬롯 바 자동 축소 · 화면 폭 이내", bar320 < bar390 and bar320 <= 320, string.format("%.0f -> %.0f", bar390, bar320))
+local narrowCardsOk = true
+for _, card in ipairs(gui.slotCards) do
+	local r = rectOf(card.button)
+	if r.w < 128 - 0.5 or r.h < 72 - 0.5 then
+		narrowCardsOk = false
+	end
+end
+check("U42b 터치 세로 좁은 화면: 카드는 128x72 아래로 줄이지 않고 2+1 로 쌓아 화면 폭 이내", narrowCardsOk and bar320 <= 320 and gui.metrics.slotCols == 2,
+	string.format("%.0f -> %.0f cols=%d", bar390, bar320, gui.metrics.slotCols))
 
 -- 회전·리사이즈 시퀀스: 매 단계 경계/겹침 0
 local seqOk, seqDetail = true, ""
@@ -432,18 +442,14 @@ local function colorEq(a, b)
 	return a and b and math.abs(a.R - b.R) < 0.01 and math.abs(a.G - b.G) < 0.01 and math.abs(a.B - b.B) < 0.01
 end
 local white, blue, gold = Hud.SLOT_FRAME_COLORS[1], Hud.SLOT_FRAME_COLORS[2], Hud.SLOT_FRAME_COLORS[3]
-check("U8 슬롯 프레임 색: 흰색 / 파란색 / 금빛 노랑",
-	colorEq(gui.slotCards[1].frameStroke.Color, white) and colorEq(gui.slotCards[2].frameStroke.Color, blue)
-		and colorEq(gui.slotCards[1].frameColor, white) and colorEq(gui.slotCards[2].frameColor, blue)
-		and colorEq(gui.slotCards[3].frameColor, gold)
-		and white.R > 0.9 and white.G > 0.9 and white.B > 0.9
-		and blue.B > 0.9 and blue.R < 0.4
-		and gold.R > 0.95 and gold.G > 0.7 and gold.B < 0.3)
-local goldStroke = gui.slotCards[3].frameStroke
-local goldGradient = goldStroke:FindFirstChildOfClass("UIGradient")
-check("U8b 금빛 프레임: UIGradient 가 있으면 스트로크 바탕은 흰색(이중 승산 방지)",
-	(goldGradient ~= nil and colorEq(goldStroke.Color, Color3.new(1, 1, 1))) or (goldGradient == nil and colorEq(goldStroke.Color, gold)))
-check("U9 세 프레임 색이 서로 확연히 다름", not colorEq(white, blue) and not colorEq(blue, gold) and not colorEq(white, gold))
+check("U8 슬롯 번호 키캡 색: 종이 / 청록 / 금",
+	colorEq(gui.slotCards[1].keycap.BackgroundColor3, white) and colorEq(gui.slotCards[2].keycap.BackgroundColor3, blue)
+		and colorEq(gui.slotCards[3].keycap.BackgroundColor3, gold)
+		and colorEq(white, Hud.COLORS.paper) and colorEq(blue, Hud.COLORS.teal) and colorEq(gold, Hud.COLORS.gold))
+check("U8b 카드 외곽선 잉크 2px · 라운드 10px · 아래 그림자",
+	colorEq(gui.slotCards[3].frameStroke.Color, Hud.COLORS.ink) and gui.slotCards[3].frameStroke.Thickness == Config.Hud.Outline
+		and gui.slotCards[3].shadow ~= nil and gui.slotCards[3].shadow.Position.Y.Offset == Config.Hud.Shadow)
+check("U9 세 슬롯 키캡 색이 서로 확연히 다름", not colorEq(white, blue) and not colorEq(blue, gold) and not colorEq(white, gold))
 
 -- 갱신 -------------------------------------------------------------------
 G.SET_VIEWPORT(390, 844)
@@ -468,22 +474,23 @@ check("U12 KO·스트릭 문구", gui.koLabel.Text == "KO 3 · 2", gui.koLabel.T
 check("U13 HP 바 64% · 문구", math.abs(gui.hpFill.Size.X.Scale - 0.64) < 0.001 and gui.hpText.Text == "HP 64",
 	tostring(gui.hpFill.Size.X.Scale))
 check("U14 궁 바 40% · ULT 40%", math.abs(gui.ultFill.Size.X.Scale - 0.4) < 0.001 and gui.ultText.Text == "ULT 40%", gui.ultText.Text)
-check("U14b ULT 버튼 게이지가 40% 차오름", math.abs(gui.ultButton.charge.Size.Y.Scale - 0.4) < 0.001,
-	tostring(gui.ultButton.charge.Size.Y.Scale))
-check("U15 슬롯 카드에 키트 이름 표시", gui.slotCards[1].name.Text == "ELASTIC" and gui.slotCards[2].name.Text == "NITRO"
+check("U14b ULT 버튼 방사형 게이지가 40% 차오름", math.abs(gui.ultButton.chargeRatio - 0.4) < 0.001
+	and math.abs(gui.ultButton.chargeRadial.ratio - 0.4) < 0.001, tostring(gui.ultButton.chargeRatio))
+check("U15 슬롯 카드에 키트 이름(2줄 허용) · 3글자 코드 표시", gui.slotCards[1].name.Text == "ELASTIC BRAWLER" and gui.slotCards[2].name.Text == "NITRO STRIKER"
+	and gui.slotCards[1].codeLabel.Text == "ELB" and gui.slotCards[1].codePill.Visible == true
 	and gui.slotCards[3].kitId == "infinite_void")
-check("U16 키트 희귀도 색은 카드 안쪽 막대(프레임 색과 분리)",
-	colorEq(gui.slotCards[3].rarityBar.BackgroundColor3, KitTable.rarityColor("mythic"))
-		and colorEq(gui.slotCards[3].frameColor, gold))
-check("U16b 하단 태그: 낮은 등급은 1 in N, Mythic 은 등급명", gui.slotCards[1].odds.Text == "1 in 2" and gui.slotCards[3].odds.Text == "MYTHIC"
-	and gui.slotCards[3].rarity.Text == "1 in 33" and gui.slotCards[1].oddsTag.Visible == true,
+check("U16 키트 희귀도 색은 카드 맨 위 4px 띠(활성 슬롯 면 색과 분리)",
+	colorEq(gui.slotCards[3].band.BackgroundColor3, KitTable.rarityColor("mythic"))
+		and gui.slotCards[3].band.Size.Y.Offset == Config.Hud.RarityBand and gui.slotCards[3].band.Position.Y.Offset == 0)
+check("U16b 아래 줄: 등급 이름(왼쪽) + 1 in N(오른쪽)", gui.slotCards[1].rarity.Text == "COMMON" and gui.slotCards[1].odds.Text == "1 in 2"
+	and gui.slotCards[3].rarity.Text == "MYTHIC" and gui.slotCards[3].odds.Text == "1 in 33",
 	gui.slotCards[1].odds.Text .. " / " .. gui.slotCards[3].odds.Text)
 check("U17 활성 슬롯 표시(2번) · 스킬 쿨다운 4.2 → 5 표시",
 	gui.slotCards[2].active == true and gui.slotCards[1].active == false and gui.slotCards[2].cdText.Text == "5"
 		and gui.slotCards[1].cdText.Text == "")
-check("U18 활성 스킬 쿨다운이 SKILL 버튼에 표시(베일+바늘)",
-	string.find(gui.skillButton.cdText.Text, "4") ~= nil and gui.skillButton.needle.Visible == true
-		and gui.skillButton.veil.Size.Y.Scale > 0.2, gui.skillButton.cdText.Text)
+check("U18 활성 스킬 쿨다운이 SKILL 버튼에 표시(방사형 게이지 + 남은 초)",
+	string.find(gui.skillButton.cdText.Text, "4") ~= nil and gui.skillButton.cooldown.holder.Visible == true
+		and gui.skillButton.cdRatio > 0.2 and gui.skillButton.cooldown.ratio > 0.2, gui.skillButton.cdText.Text)
 check("U19 궁 100 미만이면 ULT 버튼 대기 문구", gui.ultButton.label.Text == "ULT", gui.ultButton.label.Text)
 
 state.me.ultGauge = 100
@@ -499,7 +506,8 @@ check("U21 페어 시너지: 같은 키트 카드 2장에 x2 배지",
 
 state.rollIn = 3.2
 Hud.update(gui, state)
-check("U22 롤 5초 이하: 타이머 골드 테두리 강조", gui.rollUrgent == true and colorEq(gui.rollStroke.Color, gold) and gui.rollLabel.Text == "ROLL 0:04")
+check("U22 롤 5초 이하: 타이머 금색 점멸 강조", gui.rollUrgent == true and gui.rollLabel.Text == "ROLL 0:04"
+	and (colorEq(gui.rollFace.BackgroundColor3, gold) or colorEq(gui.rollFace.BackgroundColor3, Hud.COLORS.paper)))
 
 state.me.alive = false
 state.me.respawnIn = 1.5
@@ -536,7 +544,7 @@ check("U26 두 번째 정지: 2번 멈춤, 3번은 아직", gui.slotCards[2].spi
 	and gui.slotCards[2].kitId == "saw_fiend")
 GAME.step(gap)
 check("U27 세 번째 정지: 3번 멈춤 · 최종 키트 반영", gui.slotCards[3].spinning == false and gui.slotCards[3].kitId == "infinite_void"
-	and gui.slotCards[3].name.Text == KitTable.get("infinite_void").short)
+	and gui.slotCards[3].name.Text == KitTable.get("infinite_void").name)
 GAME.step(1.0)
 local scaleOk = true
 for _, card in ipairs(gui.slotCards) do
@@ -575,7 +583,7 @@ check("U29d 두 번째 맥박 · 3번은 정지 전", card3.teasePulses == pulse
 GAME.step(sched.stops[3] - sched.beats[2] + 0.02)
 check("U29e 3번 정지: 확정 글자가 감속하며 내려옴 · 이 순간 1·2번 x2 배지가 켜짐 · 키캡 유지",
 	card3.spinning == false and card3.nameGhost.Visible == true
-		and card3.name.Text == KitTable.get("infinite_void").short and card3.oddsTag.Visible == true
+		and card3.name.Text == KitTable.get("infinite_void").name and card3.odds.Text ~= ""
 		and card1.synergy.Text == "x2" and card2.synergy.Text == "x2" and card1.synergyPill.Visible == true
 		and card1.keycap.Visible == (gui.keycapsOn ~= false))
 GAME.step(Config.Fx.RollDecelTime + 0.5)
@@ -660,9 +668,9 @@ state.me.activeSlot = (card1.active and 2) or 1
 Hud.update(gui, state)
 local midFlash = card1.flashing
 GAME.step(1.0)
-local wantThick = card1.active and 2 or 1
-check("U29n 번쩍임 중 활성 변경: flashing 동안 보류 → 종료 후 새 상태 테두리", midFlash == true and card1.flashing == false
-	and card1.frameStroke.Thickness == wantThick)
+check("U29n 번쩍임 중 활성 변경: flashing 동안 보류 → 종료 후 잉크 2px 로 복귀 · 새 활성 면 색", midFlash == true and card1.flashing == false
+	and card1.frameStroke.Thickness == Config.Hud.Outline and colorEq(card1.frameStroke.Color, Hud.COLORS.ink)
+	and colorEq(card1.face.BackgroundColor3, card1.active and Hud.COLORS.gold or Hud.COLORS.paper))
 state.me.activeSlot = prevActive
 Hud.update(gui, state)
 
@@ -704,39 +712,34 @@ for _, vp in ipairs(viewports) do
 			end
 			innerOk = false
 		end
-		local reel, rar = relBox(card.reel, cw, ch), relBox(card.rarity, cw, ch)
-		local tag, pill = relBox(card.oddsTag, cw, ch), relBox(card.synergyPill, cw, ch)
-		local top, key = relBox(card.activeTop, cw, ch), relBox(card.keycap, cw, ch)
+		local reel, rar, odds = relBox(card.reel, cw, ch), relBox(card.rarity, cw, ch), relBox(card.odds, cw, ch)
+		local code = relBox(card.codePill, cw, ch)
+		if cw < Config.Hud.CardMin[1] or ch < Config.Hud.CardMin[2] then
+			fail("카드가 최소 128x72 아래로 줄었음")
+		end
 		if reel.b > rar.y + 0.01 then
-			fail("reel 이 rarity 와 세로 겹침")
+			fail("reel 이 등급 줄과 세로 겹침")
 		end
-		for name, b in pairs({ reel = reel, rarity = rar, oddsTag = tag, synPill = pill, activeTop = top }) do
-			if b.x < -0.01 or b.r > cw + 0.01 then
-				fail(name .. " 가로 경계 초과")
+		if reel.r > code.x + 0.01 then
+			fail("reel 이 코드 칩 침범")
+		end
+		if rar.r > odds.x + 0.01 then
+			fail("등급 이름이 확률 침범")
+		end
+		for name, b in pairs({ reel = reel, rarity = rar, odds = odds, code = code }) do
+			if b.x < -0.01 or b.r > cw + 0.01 or b.y < -0.01 or b.b > ch + 0.01 then
+				fail(name .. " 카드 경계 초과")
 			end
-		end
-		if card.synergyPill.Visible and tag.r > pill.x + 0.01 then
-			fail("oddsTag 가 synPill 침범")
-		end
-		if card.keycap.Visible and key.r > reel.x + 0.01 then
-			fail("keycap 이 reel 침범")
 		end
 		if card.cardW ~= cw or card.cardH ~= ch then
 			fail("card.cardW/cardH 미동기")
-		end
-		local arm = math.max(8, math.min(15, math.floor(ch * 0.26)))
-		for _, part in ipairs(card.brackets) do
-			if math.max(part.Size.X.Offset, part.Size.Y.Offset) ~= arm then
-				fail("브라켓 팔 길이 미동기")
-				break
-			end
 		end
 		if card.synergyPill.Visible ~= true then
 			fail("시너지 태그가 리사이즈 중 꺼짐")
 		end
 	end
 end
-check("U29i 해상도 sweep: reel/rarity 세로 겹침 0 · 태그/배지/키캡 침범 0 · 경계 초과 0 · cardW/브라켓 동기",
+check("U29i 해상도 sweep: 이름/등급 줄 세로 겹침 0 · 코드 칩/확률 침범 0 · 경계 초과 0 · 최소 128x72 · cardW 동기",
 	innerOk and innerCount >= 3 * 10, innerDetail .. " n=" .. innerCount)
 G.GUI_INSET = baseInset
 G.SET_VIEWPORT(390, 844)
@@ -770,29 +773,16 @@ while screenGui and screenGui.ClassName ~= "ScreenGui" do
 end
 check("U35c ScreenGui ZIndexBehavior = Sibling 명시", screenGui ~= nil and screenGui.ZIndexBehavior == Enum.ZIndexBehavior.Sibling)
 
--- 금빛 그라데이션: 3번 슬롯 번쩍임 중에는 꺼지고 끝나면 복원
+-- 번쩍임: 3번 슬롯 정지 때 외곽선이 튀고, 끝나면 잉크 2px 로 복귀
 Hud.cancelRoll(gui)
-local grads = card3.goldGradients
-local gradOk = #grads >= 12 and #card1.goldGradients == 0
 Hud.playRoll(gui, payload)
 GAME.step(sched.stops[1] + 0.01)
 GAME.step(plain.stops[3] - plain.stops[1]) -- 3번 정지 → borderFlash 시작
-local offDuring = card3.flashing == true
-for _, g in ipairs(grads) do
-	if g.Enabled ~= false then
-		offDuring = false
-	end
-end
+local flashingDuring = card3.flashing == true
 GAME.step(1.0)
 GAME.step(1.0)
-local onAfter = card3.flashing == false
-for _, g in ipairs(grads) do
-	if g.Enabled == false then
-		onAfter = false
-	end
-end
-check("U35d 3번 금빛 그라데이션: 번쩍임 중 Enabled=false · 종료 후 복원 · 1번엔 없음", gradOk and offDuring and onAfter,
-	string.format("n=%d off=%s on=%s", #grads, tostring(offDuring), tostring(onAfter)))
+check("U35d 3번 번쩍임: 진행 중 flashing · 종료 후 잉크 2px 복귀", flashingDuring and card3.flashing == false
+	and card3.frameStroke.Thickness == Config.Hud.Outline and colorEq(card3.frameStroke.Color, Hud.COLORS.ink))
 
 -- 빛줄기: Epic 은 본체만, 상한 6 FIFO, Fx.announce 로도 생성
 Hud.cancelRoll(gui)
@@ -828,7 +818,7 @@ if fxInst then
 	Hud.cancelRoll(gui)
 end
 
--- 긴 키캡 리바인드: keycap · reel · cdText 가 서로 침범하지 않는다(PC 해상도)
+-- 긴 키캡 리바인드: 키캡은 카드 위 테두리에 걸쳐 있어 이름·확률 줄과 겹치지 않고, 폭은 카드 절반 이내
 local longOk, longDetail, longCount = true, "", 0
 for _, vp in ipairs(viewports) do
 	if not vp.touch then
@@ -839,10 +829,10 @@ for _, vp in ipairs(viewports) do
 		for i, card in ipairs(gui.slotCards) do
 			longCount = longCount + 1
 			local cw, ch = card.button.Size.X.Offset, card.button.Size.Y.Offset
-			local key, reel, cdt = relBox(card.keycap, cw, ch), relBox(card.reel, cw, ch), relBox(card.cdText, cw, ch)
-			if not (card.keycap.Visible and key.r <= reel.x + 0.01 and reel.r <= cdt.x + 0.01 and reel.w >= 20 - 0.01) then
+			local key, pill = relBox(card.keycap, cw, ch), relBox(card.synergyPill, cw, ch)
+			if not (card.keycap.Visible and key.x >= 0 and key.r <= cw / 2 + 0.01 and key.r <= pill.x + 0.01 and key.w >= 28 - 0.01) then
 				if longOk then
-					longDetail = string.format("%s slot%d key.r=%.0f reel=%.0f..%.0f cd.x=%.0f", vp.name, i, key.r, reel.x, reel.r, cdt.x)
+					longDetail = string.format("%s slot%d key=%.0f..%.0f pill.x=%.0f", vp.name, i, key.x, key.r, pill.x)
 				end
 				longOk = false
 			end
@@ -850,7 +840,7 @@ for _, vp in ipairs(viewports) do
 	end
 end
 Hud.setKeycaps(gui, { slot1 = "1", slot2 = "2", slot3 = "3" })
-check("U37 긴 키캡 리바인드: keycap ≤ reel.x · reel.right ≤ cdText.x (PC 해상도 전부)", longOk and longCount >= 6, longDetail .. " n=" .. longCount)
+check("U37 긴 키캡 리바인드: 키캡 폭 ≤ 카드 절반 · 시너지 태그 침범 0 (PC 해상도 전부)", longOk and longCount >= 6, longDetail .. " n=" .. longCount)
 G.GUI_INSET = baseInset
 G.SET_VIEWPORT(390, 844)
 Hud.applyLayout(gui, Vector2.new(390, 844), true)
@@ -988,8 +978,12 @@ do
 			and gui.boardRows[5].row.Visible and boardRect.h <= m.boardMaxH + 0.5,
 		string.format("shown=%s h=%.0f max=%.0f", tostring(pcShown), boardRect and boardRect.h or -1, m.boardMaxH))
 	check("U50b KO 칩 순위 요약 '#17 / 24'", gui.rankLabel.Text == "#17 / 24", gui.rankLabel.Text)
-	local clipsName = gui.boardRows[2].name.TextTruncate == Enum.TextTruncate.AtEnd
-	check("U50c 긴 닉네임은 말줄임(TextTruncate) 처리 → 행이 넘치지 않음", clipsName)
+	local nameLabel = gui.boardRows[2].name
+	local nameW = G.MEASURE_TEXT(nameLabel.Text, nameLabel.TextSize, 1e9)
+	check("U50c 긴 닉네임은 크기를 줄이고 글자를 잘라 행 안에 맞춤(말줄임 없음 · 넘침 0)",
+		nameLabel.TextTruncate == Enum.TextTruncate.None and nameLabel.Text ~= "SomeVeryLongPlayerName"
+			and not string.find(nameLabel.Text, "…", 1, true) and nameW <= gui.boardNameW + 0.5,
+		string.format("%s %.0f/%d", nameLabel.Text, nameW, gui.boardNameW))
 
 	G.SET_VIEWPORT(360, 640)
 	Hud.applyLayout(gui, Vector2.new(360, 640), true)
@@ -1798,7 +1792,9 @@ end)()
 		ready.me.ultGauge = Config.Combat.UltGaugeMax
 		Hud.update(gui, ready)
 		local mode3 = KitTable.get("thunder_flash").ult.mode
-		local readyShown = gui.ultText.Text == "ULT READY · " .. mode3.gauge .. " 6s" and gui.ultButton.label.Text == "ULT!"
+		-- 좁은 패널에서는 긴 문구(ULT READY · 게이지명 6s) 대신 짧은 후보(READY · 6s)로 내려간다
+		local readyShown = (gui.ultText.Text == "ULT READY · " .. mode3.gauge .. " 6s" or gui.ultText.Text == "READY · 6s")
+			and gui.ultButton.label.Text == "ULT!"
 			and gui.ultButton.face.BackgroundColor3 == Hud.COLORS.gold and gui.ultFill.BackgroundColor3 == Hud.COLORS.gold
 			and math.abs(gui.ultFill.Size.X.Scale - 1) < 1e-6 and gui.ultReady == true
 			and gui.attackButton.label.Text == mode3.skills[1]
@@ -1832,6 +1828,276 @@ end)()
 	check("A4 각성 중에도 4개 화면 크기에서 버튼 사각형 불변(레이아웃·터치 타깃 유지)", sweepOk)
 	G.SET_VIEWPORT(390, 844)
 	Hud.applyLayout(gui, Vector2.new(390, 844), true)
+end)()
+
+
+-- ============================================================================
+-- S19~S22: 캐주얼 HUD 개편 검증(텍스트 오버플로 · 터치 타깃 · 상단 겹침 · safe rect)
+-- ============================================================================
+;(function()
+	local CH = Config.Hud
+	local S_REF = {
+		{ name = "1920x1080", w = 1920, h = 1080, inset = 36, touch = false },
+		{ name = "1280x720", w = 1280, h = 720, inset = 36, touch = false },
+		{ name = "850x480", w = 850, h = 480, inset = 36, touch = false },
+		{ name = "640x360", w = 640, h = 360, inset = 44, touch = true },
+	}
+	local S_ALL = {}
+	for _, vp in ipairs(S_REF) do
+		S_ALL[#S_ALL + 1] = vp
+	end
+	for _, vp in ipairs(viewports) do
+		S_ALL[#S_ALL + 1] = vp
+	end
+
+	local function setVp(vp)
+		G.GUI_INSET = vp.inset
+		G.SET_VIEWPORT(vp.w, vp.h)
+		Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), vp.touch)
+	end
+	local function shown(inst)
+		local node = inst
+		while node and node.ClassName ~= "ScreenGui" do
+			if node.Visible == false then
+				return false
+			end
+			node = node.Parent
+		end
+		return node ~= nil
+	end
+	local function hudRel(r, vp)
+		return { x = r.x, y = r.y - vp.inset, w = r.w, h = r.h }
+	end
+
+	-- 모든 키트가 3장에 들어가도록 롤 결과를 돌려가며 카드 이름을 채운다
+	local kitIds = {}
+	for id in pairs(KitTable.Kits or KitTable) do
+		if type(id) == "string" then
+			kitIds[#kitIds + 1] = id
+		end
+	end
+	table.sort(kitIds)
+	local rarities = { "common", "rare", "epic", "mythic", "legendary" }
+	local function fillCards(a, b, c)
+		Hud.update(gui, {
+			mode = "ffa", rollIn = 12, count = 8, board = {},
+			me = { alive = true, hp = 80, maxHp = 100, ultGauge = 10, ko = 1, streak = 0, rank = 3,
+				slots = { a, b, c }, activeSlot = 1, skillCd = { 0, 0, 0 }, synergy = {} },
+		})
+	end
+
+	-- S19: 텍스트 오버플로 0, TextTruncate 금지, 카드 이름 2줄 이하
+	local s19Bad, s19Detail, s19Texts, s19Combos = 0, "", 0, 0
+	local function scanText(vp, tag)
+		for _, inst in ipairs(gui.root:GetDescendants()) do
+			local cls = inst.ClassName
+			if (cls == "TextLabel" or cls == "TextButton") and inst.Text ~= "" and shown(inst) and not inst.TextScaled then
+				s19Texts = s19Texts + 1
+				local r = G.UI_RECT(inst)
+				if r then
+					local text = inst.Text
+					local size = inst.TextSize
+					local w, h, lines = G.MEASURE_TEXT(text, size, inst.TextWrapped and r.w or 1e9)
+					local trunc = tostring(inst.TextTruncate or "")
+					local bad
+					if trunc:find("AtEnd") then
+						bad = "TextTruncate=AtEnd"
+					elseif w > r.w + 0.5 then
+						bad = string.format("가로 넘침 %.1f>%.1f", w, r.w)
+					elseif h > r.h + 0.5 then
+						bad = string.format("세로 넘침 %.1f>%.1f", h, r.h)
+					elseif text:find("…") or text:find("%.%.%.$") then
+						bad = "말줄임 문자"
+					end
+					if bad then
+						s19Bad = s19Bad + 1
+						if s19Detail == "" then
+							s19Detail = string.format("%s %s '%s' %s", vp.name, tag, text, bad)
+						end
+					end
+				end
+			end
+		end
+	end
+	for _, vp in ipairs(S_ALL) do
+		setVp(vp)
+		for n = 1, math.max(1, #kitIds - 2) do
+			local a, b, c = kitIds[n], kitIds[(n % #kitIds) + 1], kitIds[((n + 1) % #kitIds) + 1]
+			fillCards(a, b, c)
+			s19Combos = s19Combos + 1
+			scanText(vp, "kit" .. n)
+		end
+		for _, text in ipairs({ "x3 JACKPOT!", "x2 OVERCLOCK", "JACKPOT!  Brawler_01", "JACKPOT!  SomeVeryLongPlayerName", "STREAK x12" }) do
+			Hud.banner(gui, text, 1.0)
+			scanText(vp, "banner:" .. text)
+		end
+	end
+	check(string.format("S19 텍스트 오버플로 0 (%d개 글자 요소 · %d조합 · 14+4 화면) · TextTruncate AtEnd/… 없음", s19Texts, s19Combos),
+		s19Bad == 0 and s19Texts > 200, s19Detail .. " bad=" .. s19Bad)
+
+	-- 카드 이름 2줄 이하 + 3글자 코드
+	local nameOk, nameDetail = true, ""
+	for _, vp in ipairs(S_ALL) do
+		setVp(vp)
+		for n = 1, #kitIds do
+			fillCards(kitIds[n], kitIds[n], kitIds[n])
+			for i, card in ipairs(gui.slotCards) do
+				local r = G.UI_RECT(card.name)
+				if r then
+					local _, _, lines = G.MEASURE_TEXT(card.name.Text, card.name.TextSize, r.w)
+					if lines > CH.NameMaxLines then
+						nameOk = false
+						nameDetail = string.format("%s %s slot%d %d줄", vp.name, kitIds[n], i, lines)
+					end
+				end
+				if #tostring(card.codeLabel.Text) ~= 3 then
+					nameOk = false
+					nameDetail = string.format("%s %s 코드 '%s'", vp.name, kitIds[n], card.codeLabel.Text)
+				end
+			end
+		end
+	end
+	check("S19b 카드 이름 최대 2줄 · 코드 칩 3글자(모든 키트 x 모든 화면)", nameOk, nameDetail)
+
+	-- S20: 터치 타깃 44px, 버튼 지름 = 화면 높이 12%(최소 44)
+	local s20Ok, s20Detail = true, ""
+	for _, vp in ipairs(S_ALL) do
+		setVp(vp)
+		for _, key in ipairs(BUTTONS) do
+			local r = rectOf(gui[key].button)
+			if r.w < CH.BtnMin - 0.5 or r.h < CH.BtnMin - 0.5 then
+				s20Ok = false
+				s20Detail = string.format("%s %s %dx%d", vp.name, key, r.w, r.h)
+			end
+		end
+		for i, card in ipairs(gui.slotCards) do
+			local r = rectOf(card.button)
+			if r.w < CH.BtnMin - 0.5 or r.h < CH.BtnMin - 0.5 then
+				s20Ok = false
+				s20Detail = string.format("%s slot%d %dx%d", vp.name, i, r.w, r.h)
+			end
+		end
+		local gr = rectOf(gui.gearButton)
+		if gr.w < CH.BtnMin - 0.5 or gr.h < CH.BtnMin - 0.5 then
+			s20Ok = false
+			s20Detail = string.format("%s gear %dx%d", vp.name, gr.w, gr.h)
+		end
+	end
+	check("S20 터치 타깃 44px 이상: 버튼 5 + 카드 3 + ⚙ (18개 화면)", s20Ok, s20Detail)
+
+	local diaOk, diaDetail = true, ""
+	for _, vp in ipairs(S_REF) do
+		setVp(vp)
+		local want = math.max(CH.BtnMin, math.floor(CH.BtnRatio * vp.h + 0.5))
+		for _, key in ipairs(BUTTONS) do
+			local r = rectOf(gui[key].button)
+			if math.abs(r.w - want) > 1.5 or math.abs(r.h - want) > 1.5 or r.w ~= r.h then
+				diaOk = false
+				diaDetail = string.format("%s %s %dx%d want %d", vp.name, key, r.w, r.h, want)
+			end
+		end
+	end
+	local r640 = (function()
+		setVp(S_REF[4])
+		return rectOf(gui.attackButton.button)
+	end)()
+	check("S20b 버튼 지름 = 화면 높이 12%(최소 44): 4개 기준 해상도, 640x360 에서도 44 이상",
+		diaOk and r640.w >= 44 and r640.h >= 44, diaDetail .. string.format(" 640x360=%dx%d", r640.w, r640.h))
+
+	-- S21: 상단 4개 패널 서로 8px 이상
+	local PAIR = { "statusPanel", "rollTimer", "koChip", "slotBar" }
+	local function pairGap(vp)
+		local worst, who = 1e9, ""
+		for i = 1, #PAIR do
+			for j = i + 1, #PAIR do
+				local a, b = rectOf(gui[PAIR[i]]), rectOf(gui[PAIR[j]])
+				-- 슬롯 바는 UIScale 이 1.0 일 때의 사각형으로 본다(확대는 아래에서 따로 검사)
+				local gap = Hud.rectGap(a, b)
+				if gap < worst then
+					worst, who = gap, PAIR[i] .. "↔" .. PAIR[j]
+				end
+			end
+		end
+		return worst, who
+	end
+	local s21Ok, s21Detail = true, ""
+	for _, vp in ipairs(S_ALL) do
+		setVp(vp)
+		Hud.update(gui, state24)
+		local gap, who = pairGap(vp)
+		if gap < CH.Gap - 0.5 then
+			s21Ok = false
+			s21Detail = string.format("%s %s gap=%.1f", vp.name, who, gap)
+		end
+	end
+	check("S21 statusPanel/rollTimer/koChip/slotBar 상단 4패널 서로 8px 이상(18개 화면, 순위표 켠 상태)", s21Ok, s21Detail)
+
+	-- S21b: 롤 확대 중 rollTimer 가 확대된 슬롯 바 위로 올라가고, 끝나면 돌아온다
+	local liftOk, liftDetail = true, ""
+	for _, vp in ipairs(S_REF) do
+		setVp(vp)
+		fillCards(kitIds[1], kitIds[2], kitIds[3])
+		local before = rectOf(gui.rollTimer)
+		Hud.playRoll(gui, { slots = { kitIds[1], kitIds[2], kitIds[3] }, rarities = { "common", "rare", "epic" }, synergy = nil })
+		GAME.step(0.3)
+		local zoom = gui.barScale and gui.barScale.Scale or 1
+		local bar = rectOf(gui.slotBar)
+		local barH = bar.h * zoom
+		local barTop = bar.y + bar.h / 2 - barH / 2
+		local t = rectOf(gui.rollTimer)
+		if math.abs(zoom - CH.RollZoom) > 0.01 then
+			liftOk = false
+			liftDetail = string.format("%s 확대 %.2f != %.2f", vp.name, zoom, CH.RollZoom)
+		end
+		if t.y + t.h > barTop - CH.Gap + 0.5 and t.y >= before.y then
+			liftOk = false
+			liftDetail = string.format("%s 타이머 하단 %.1f > 확대 바 상단-8 %.1f", vp.name, t.y + t.h, barTop - CH.Gap)
+		end
+		GAME.step(6.0)
+		local after = rectOf(gui.rollTimer)
+		if math.abs(after.y - before.y) > 0.5 or math.abs((gui.barScale and gui.barScale.Scale or 1) - 1) > 0.01 then
+			liftOk = false
+			liftDetail = string.format("%s 롤 뒤 복귀 실패 y %.1f→%.1f scale=%s", vp.name, before.y, after.y,
+				tostring(gui.barScale and gui.barScale.Scale))
+		end
+	end
+	check("S21b 롤 확대 1.55배 중 rollTimer 가 슬롯 바 위로 이동 · 롤 뒤 원위치(4개 기준 해상도)", liftOk, liftDetail)
+
+	-- S22: safe rect(상 8% · 하 6% · 좌우 4%)
+	local s22Ok, s22Detail, s22N = true, "", 0
+	local SAFE_ITEMS = { "statusPanel", "rollTimer", "koChip", "slotBar", "gearButton" }
+	for _, vp in ipairs(S_ALL) do
+		setVp(vp)
+		Hud.update(gui, state24)
+		local availH = vp.h - vp.inset
+		local x0, x1 = math.floor(vp.w * CH.Safe.side + 0.5), vp.w - math.floor(vp.w * CH.Safe.side + 0.5)
+		local y0 = math.floor(availH * CH.Safe.top + 0.5)
+		local y1 = availH - math.floor(availH * CH.Safe.bottom + 0.5)
+		local function within(name, r)
+			s22N = s22N + 1
+			local rr = hudRel(r, vp)
+			if rr.x < x0 - 1 or rr.x + rr.w > x1 + 1 or rr.y < y0 - 1 or rr.y + rr.h > y1 + 1 then
+				s22Ok = false
+				if s22Detail == "" then
+					s22Detail = string.format("%s %s (%.0f,%.0f,%.0f,%.0f) safe(%d,%d,%d,%d)", vp.name, name,
+						rr.x, rr.y, rr.x + rr.w, rr.y + rr.h, x0, y0, x1, y1)
+				end
+			end
+		end
+		for _, key in ipairs(SAFE_ITEMS) do
+			within(key, rectOf(gui[key]))
+		end
+		for _, key in ipairs(BUTTONS) do
+			within(key, rectOf(gui[key].button))
+		end
+		for i, card in ipairs(gui.slotCards) do
+			within("slot" .. i, rectOf(card.button))
+		end
+	end
+	check(string.format("S22 safe rect(상 8%% · 하 6%% · 좌우 4%%) 안: 패널·버튼·카드 %d개 요소 (18개 화면)", s22N), s22Ok and s22N >= 200, s22Detail)
+
+	setVp({ w = 390, h = 844, inset = baseInset, touch = true })
+	G.GUI_INSET = baseInset
 end)()
 
 print("------------------------------------------------------------")

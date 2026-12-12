@@ -273,7 +273,7 @@ Config.Fx = {
 	-- 슬롯 롤: 릴이 도는 시간(첫 슬롯이 멈추는 시각)과 왼쪽부터 하나씩 멈추는 간격
 	RollFirstStop = 0.45,
 	RollStagger = 0.22,
-	RollPopScale = 1.38,
+	RollPopScale = 1.12, -- 슬롯 바가 이미 Config.Hud.RollZoom 배로 커진 상태에서 얹는 펀치
 	-- 롤 글자 릴: 초당 스쳐 가는 칸 수 / 정지 시 Quad Out 감속 시간 / 3번 슬롯 시너지 예고(멈추기 전 맥박 구간) /
 	-- Epic·Mythic 빛줄기 수명(전투 시야를 가리지 않게 슬롯 바 주변에만)
 	RollScrollSpeed = 16,
@@ -339,6 +339,62 @@ Config.Fx = {
 		ReturnBlend = 0.28, -- 컷씬 종료 후 카메라가 추적 시점으로 되돌아오는 시간
 		TitleLife = 1.3, -- 궁 이름 타이포가 화면에 머무는 시간 상한
 	},
+}
+
+-- V4: HUD 캐주얼 개편 -----------------------------------------------------------
+-- HUD 의 모든 숫자는 여기에만 둔다(Hud.lua 는 이 표를 읽기만 한다).
+Config.Hud = {
+	-- 기준 해상도 4단. ref = min(w * 9 / 16, h) 를 이 표에서 선형 보간한다(범위 밖은 양 끝 값).
+	-- s: 상단 패널·글자 배율, card: 슬롯 카드 {가로, 세로}
+	Tiers = {
+		{ w = 1920, h = 1080, s = 1.00, card = { 176, 92 } },
+		{ w = 1280, h = 720, s = 0.85, card = { 152, 80 } },
+		{ w = 850, h = 480, s = 0.72, card = { 136, 76 } },
+		{ w = 640, h = 360, s = 0.62, card = { 128, 72 } },
+	},
+	-- safe rect: HUD 영역(상단바 아래) 대비 비율
+	Safe = { top = 0.08, bottom = 0.06, side = 0.04 },
+	Gap = 8, -- 상단 4개(statusPanel/rollTimer/koChip/slotBar)와 슬롯 바 아래 흐름 사이 최소 여백(테두리·그림자 제외)
+	-- 캐주얼 시각 언어: 외곽선 · 라운드 · 아래 오프셋 그림자 · 버튼 눌림
+	Outline = 2,
+	Radius = 10,
+	Shadow = 2,
+	PressDepth = 2,
+	-- 상단 한 줄 기본 크기(s 를 곱한다) / 최소값
+	TopH = 60, TopMinH = 44,
+	StatusW = 220, StatusMinW = 120,
+	TimerW = 170, TimerMinW = 74,
+	KoW = 150, KoMinW = 84,
+	BannerH = 40, BannerMinH = 30,
+	CenterH = 28,
+	FlowMin = { banner = 24, center = 20, combo = 24 }, -- 세로가 모자란 작은 PC 창에서 흐름 줄 높이 하한
+	ComboH = 34,
+	ComboSize = { min = 20, max = 30 },
+	-- 슬롯 카드: 최소 128x72 아래로는 줄이지 않는다. 좁은 화면은 롤 중 슬롯 바 전체를 확대해 읽는다.
+	CardMin = { 128, 72 },
+	CardGap = 6,
+	RarityBand = 4, -- 카드 상단 희귀도 색 띠 두께
+	OddsMinText = 11, -- 확률 글자 최소 크기
+	MinContrast = 4.5, -- 확률 글자 대비(WCAG)
+	NameMaxLines = 2,
+	-- 롤 확대: 슬롯 바가 RollZoom 배로 커지고(화면 폭 안으로 제한), rollTimer 는 슬롯 바 위로 RollLiftTime 동안 밀려 올라간다
+	RollZoom = 1.55,
+	RollZoomIn = 0.12,
+	RollZoomOut = 0.25,
+	RollZoomHold = 0.25,
+	RollLiftTime = 0.2,
+	-- 행동 버튼 5개: 지름 = 화면 높이 x BtnRatio (최소 BtnMin). 세로 화면은 폭의 BtnPortraitMaxW 를 넘지 않는다.
+	BtnRatio = 0.12,
+	BtnMin = 44,
+	BtnGap = 8,
+	BtnPortraitMaxW = 0.2,
+	JumpReserve = 140, -- 모바일 점프 버튼 자리(우하단 정사각형)
+	ReadyPulse = { thick = 4, up = 0.08, down = 0.25 }, -- 쿨다운이 끝나는 순간 테두리가 1회 굵어졌다 돌아온다
+	-- 피드백 레이어(전부 연출 전용, 판정은 서버)
+	HitMarker = { life = 0.15, size = 30, arm = 10, thick = 3, outline = 1, pop = 1.4 }, -- 내 타격: 화면 중앙 X 마커
+	HitArc = { span = 120, life = 0.5, thick = 8, edge = 0.03, segments = 9 }, -- 피격: 가장자리 방향 호
+	SkillName = { life = 0.8, rise = 14, maxSize = 22, minSize = 13 }, -- 스킬 사용: 버튼 위 스킬명
+	KillCam = { life = 1.5, zoom = 6, turn = 0.55, panelW = 300, panelH = 92, dim = 0.5 }, -- 사망: 킬캠 + KILLED BY
 }
 
 -- V2: 효과음(SFX) ------------------------------------------------------------
