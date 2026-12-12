@@ -1631,8 +1631,8 @@ do
 		end
 	end
 	check("U53h 설정 패널: 360x640 · 844x390 · 800x600 · 480x720 에서 화면 밖으로 안 나감", okPanel)
-check("U53i 설정 패널 ZIndex > 결과 배너 ZIndex(확대 롤 중에도 패널이 배너 위)", (gui.settingsPanel.ZIndex or 1) > (gui.banner.ZIndex or 1),
-	string.format("panel=%s banner=%s", tostring(gui.settingsPanel.ZIndex), tostring(gui.banner.ZIndex)))
+	check("U53i 설정 패널 ZIndex > 결과 배너 ZIndex(확대 롤 중에도 패널이 배너 위)", (gui.settingsPanel.ZIndex or 1) > (gui.banner.ZIndex or 1),
+		string.format("panel=%s banner=%s", tostring(gui.settingsPanel.ZIndex), tostring(gui.banner.ZIndex)))
 end
 
 -- U54: PC/모바일 HUD 자동 감지(GetLastInputType) + 수동 전환
