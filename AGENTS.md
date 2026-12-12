@@ -53,3 +53,23 @@ headless harness.
 - Tabs, Luau without type annotations (the harness parser is Lua 5.1 based).
 - Guard every `pcall`-able Roblox call that touches instances that may vanish.
 - Comment the *why* for balance decisions, not the obvious lines.
+
+## Art / design / VFX merge gate
+
+Applies to every card that changes art, design or VFX. Read
+[`docs/art-bible.md`](docs/art-bible.md) first; it is the spec.
+
+1. **Start of work.** Every new worktree reads `docs/art-bible.md` before
+   touching anything and follows it. Do not start from memory of an older copy.
+2. **90% similarity gate.** `main` merge is blocked unless the card has both:
+   - a composite score **>= 0.90**, measured on captures from the fixed-camera,
+     fixed-lighting test map, as
+     `0.35 * silhouette + 0.25 * proportion + 0.25 * color(DeltaE) + 0.15 * texture`
+     (each term normalised to 0..1, DeltaE inverted so 1 = identical);
+   - **3 Studio screenshots** attached to the PR / handoff (same camera,
+     reference vs. result).
+3. **15 kits, 3 waves.** Never implement all 15 kits at once.
+   Wave 1 (5 kits) -> wave 2 (5 kits) -> wave 3 (5 kits). Each wave passes the
+   gate above and is merged on its own before the next wave starts.
+4. A gate failure is fixed in the same wave. It is not carried into the next
+   wave and it is not waived by the author.
