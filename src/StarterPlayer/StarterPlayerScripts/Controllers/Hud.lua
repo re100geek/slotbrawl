@@ -1658,10 +1658,8 @@ function Hud.applyLayout(refs, viewport, touch)
 	end
 	local bannerW = math.min(M.w - M.side * 2, M.slotBarW)
 	local infoW = math.min(300, M.w - M.side * 2)
-	refs.flowWidth, refs.bannerW = flowWidth, bannerW
-	Hud.placeBanner(refs) -- 슬롯 바가 확대 중이면 확대된 아래변 아래
-	place(refs.centerInfo, 0.5, 0, 0, M.centerY, flowWidth(M.centerY, 28, infoW), 28)
-	place(refs.comboBox, 0.5, 0, 0, M.comboY, flowWidth(M.comboY, 26, infoW), 26)
+	refs.flowWidth, refs.bannerW, refs.infoW = flowWidth, bannerW, infoW
+	Hud.placeFlow(refs) -- 슬롯 바가 확대 중이면 배너·중앙 문구·콤보가 확대된 아래변 아래
 
 	-- ⚙ 버튼 · 순위표 · 설정 패널
 	if refs.gearButton then
@@ -2080,8 +2078,9 @@ function Hud.rollGeometry(refs)
 	end
 	local obstacles = {}
 	-- onlyLast: 마지막(가장 높이 올라가는) 카드만 피한다. ROLL 타이머는 가운데 카드 바로 위에 있어서 2번 카드까지 피하면 계단이 사라진다
-	local function add(x, y, w, h, onlyLast)
-		obstacles[#obstacles + 1] = { x0 = x, y0 = y, x1 = x + w, y1 = y + h, onlyLast = onlyLast }
+	-- onlyEnlarged: 확대(s>1)일 때만 피한다(1배 롤은 폰 세로에서 ⚙ 와 1번 카드 모서리가 ~2px 겹치는 걸 허용)
+	local function add(x, y, w, h, onlyLast, onlyEnlarged)
+		obstacles[#obstacles + 1] = { x0 = x, y0 = y, x1 = x + w, y1 = y + h, onlyLast = onlyLast, onlyEnlarged = onlyEnlarged }
 	end
 	add(M.side, M.topY, M.statusW, M.statusH)
 	add(M.timerX - M.timerW / 2, M.topY, M.timerW, M.timerH, true)
@@ -2091,6 +2090,9 @@ function Hud.rollGeometry(refs)
 	end
 	if M.boardShown and M.board then
 		add(M.board.x, M.board.y, M.board.w, M.board.h)
+	end
+	if M.gear then
+		add(M.gear.x, M.gear.y, M.gear.w, M.gear.h, false, true)
 	end
 
 	local cardW, cardH, gap = M.cardW, M.cardH, M.cardGap
@@ -2111,7 +2113,7 @@ function Hud.rollGeometry(refs)
 					return false
 				end
 				for _, ob in ipairs(obstacles) do
-					if (not ob.onlyLast or i == count) and x0 < ob.x1 - 0.5 and ob.x0 < x1 - 0.5 and y0 < ob.y1 - 0.5 and ob.y0 < y1 - 0.5 then
+					if (not ob.onlyLast or i == count) and (not ob.onlyEnlarged or s > 1.0001) and x0 < ob.x1 - 0.5 and ob.x0 < x1 - 0.5 and y0 < ob.y1 - 0.5 and ob.y0 < y1 - 0.5 then
 						return false
 					end
 				end
@@ -2123,9 +2125,18 @@ function Hud.rollGeometry(refs)
 	local sMax = math.max(1, math.min(want, (M.w - M.side * 2) / math.max(1, barW)))
 	local best, bestScore = nil, -1
 	local span = math.max(want - 1, 1e-6)
+	-- 후보 배율: sMax 에서 0.05 씩 내려가되, 1.00 은 항상 마지막에 명시적으로 평가한다
+	-- (sMax=1.08 처럼 0.05 간격이 1.0 에 안 떨어지면 1배 후보가 통째로 빠지던 경계 버그)
+	local candidates = {}
 	local s = sMax
-	while s >= 1 - 1e-9 do
-		local sc = math.max(1, math.floor(s * 100 + 1e-6) / 100)
+	while s > 1 + 1e-9 do
+		candidates[#candidates + 1] = math.max(1, math.floor(s * 100 + 1e-6) / 100)
+		s = s - 0.05
+	end
+	if #candidates == 0 or candidates[#candidates] > 1 then
+		candidates[#candidates + 1] = 1
+	end
+	for _, sc in ipairs(candidates) do
 		for ki = 10, 0, -1 do
 			local k = ki / 10
 			for d = 0, fx.RollTiltMaxDrop do
@@ -2136,7 +2147,6 @@ function Hud.rollGeometry(refs)
 				end
 			end
 		end
-		s = s - 0.05
 	end
 	-- 어떤 조합도 안 맞는 극단적으로 좁은 화면: 확대·상승 없이 최대로 내린 상태
 	return best or { scale = 1, k = 0, d = fx.RollTiltMaxDrop }
@@ -2146,25 +2156,53 @@ function Hud.barScaleFor(refs)
 	return Hud.rollGeometry(refs).scale
 end
 
--- 결과 배너 위치: 슬롯 바가 확대돼 있으면 확대된 아래변(+RollBannerGap) 아래로 내린다. 폭은 가로 버튼을 피한다
-function Hud.bannerRect(refs, s)
+-- 가운데 세로 흐름(결과 배너 → 중앙 문구 → 콤보)은 한 덩어리다.
+-- 슬롯 바가 확대돼 있으면 배너가 확대된 아래변(+RollBannerGap) 아래로 내려가는 만큼 셋이 함께 내려가 서로 겹치지 않는다.
+local FLOW_KEYS = { "banner", "centerInfo", "comboBox" }
+
+function Hud.flowShift(refs, s)
 	local M = refs.metrics
-	local y = M.bannerY
 	if s > 1.0001 then
-		y = math.max(y, M.slotY + M.slotBarH * s + Config.Fx.RollBannerGap)
+		return math.max(0, M.slotY + M.slotBarH * s + Config.Fx.RollBannerGap - M.bannerY)
 	end
-	return y, refs.flowWidth(y, M.bannerH, refs.bannerW)
+	return 0
 end
 
-function Hud.placeBanner(refs)
+-- 흐름 요소 key 의 (y, 폭, 높이). 폭은 가로 버튼·⚙ 를 피한다
+function Hud.flowRect(refs, key, s)
+	local M = refs.metrics
+	local base, h, want
+	if key == "banner" then
+		base, h, want = M.bannerY, M.bannerH, refs.bannerW
+	elseif key == "centerInfo" then
+		base, h, want = M.centerY, 28, refs.infoW
+	else
+		base, h, want = M.comboY, 26, refs.infoW
+	end
+	local y = base + Hud.flowShift(refs, s)
+	return y, refs.flowWidth(y, h, want), h
+end
+
+function Hud.bannerRect(refs, s)
+	return Hud.flowRect(refs, "banner", s)
+end
+
+function Hud.placeFlow(refs)
 	if not refs or not refs.banner or not refs.metrics or not refs.flowWidth then
 		return
 	end
-	pcall(function()
-		refs.bannerTween:Cancel()
-	end)
-	local y, w = Hud.bannerRect(refs, refs.slotScale and refs.slotScale.Scale or 1)
-	place(refs.banner, 0.5, 0, 0, y, w, refs.metrics.bannerH)
+	refs.flowTweens = refs.flowTweens or {}
+	for _, tween in ipairs(refs.flowTweens) do
+		pcall(function()
+			tween:Cancel()
+		end)
+	end
+	refs.flowTweens = {}
+	local s = refs.slotScale and refs.slotScale.Scale or 1
+	for _, key in ipairs(FLOW_KEYS) do
+		local y, w, h = Hud.flowRect(refs, key, s)
+		place(refs[key], 0.5, 0, 0, y, w, h)
+	end
 end
 
 local function tweenBarScale(refs, target)
@@ -2177,17 +2215,23 @@ local function tweenBarScale(refs, target)
 	local info = TweenInfo.new(Config.Fx.RollBarScaleTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	refs.barTween = TweenService:Create(refs.slotScale, info, { Scale = target })
 	refs.barTween:Play()
-	-- 결과 배너는 확대된 바 아래로 비킨다(같은 시간에 오가게)
+	-- 결과 배너·중앙 문구·콤보는 확대된 바 아래로 함께 비킨다(같은 시간에 오가게)
 	if refs.banner and refs.metrics and refs.flowWidth then
-		pcall(function()
-			refs.bannerTween:Cancel()
-		end)
-		local y, w = Hud.bannerRect(refs, target)
-		refs.bannerTween = TweenService:Create(refs.banner, info, {
-			Position = UDim2.new(0.5, 0, 0, y),
-			Size = UDim2.fromOffset(w, refs.metrics.bannerH),
-		})
-		refs.bannerTween:Play()
+		for _, tween in ipairs(refs.flowTweens or {}) do
+			pcall(function()
+				tween:Cancel()
+			end)
+		end
+		refs.flowTweens = {}
+		for _, key in ipairs(FLOW_KEYS) do
+			local y, w, h = Hud.flowRect(refs, key, target)
+			local tween = TweenService:Create(refs[key], info, {
+				Position = UDim2.new(0.5, 0, 0, y),
+				Size = UDim2.fromOffset(w, h),
+			})
+			refs.flowTweens[#refs.flowTweens + 1] = tween
+			tween:Play()
+		end
 	end
 end
 
@@ -2449,7 +2493,7 @@ function Hud.cancelRoll(refs)
 		refs.slotScale.Scale = 1
 	end
 	refs.barEnlarged = false
-	Hud.placeBanner(refs) -- 확대 중 내려가 있던 결과 배너를 제자리로
+	Hud.placeFlow(refs) -- 확대 중 내려가 있던 배너·중앙 문구·콤보를 제자리로
 	local me = refs.lastMe
 	local synergy = me and me.synergy or {}
 	for i, card in ipairs(refs.slotCards) do
@@ -2746,6 +2790,7 @@ end
 function Hud.buildSettings(refs)
 	local panel = frame(refs.root, {
 		Name = "settingsPanel",
+		ZIndex = 30, -- 확대 중 롤 결과 배너(ZIndex 20)보다 위. 설정 패널이 열려 있으면 배너가 가리지 않는다
 		BackgroundColor3 = COLORS.ink2,
 		BackgroundTransparency = 0.03,
 		Visible = false,

@@ -869,14 +869,18 @@ for _, vp in ipairs(viewports) do
 		s7Ok = false
 	end
 	local M = gui.metrics
-	local others = {} -- 모든 카드가 피할 것: 상태 패널·KO 칩·⚙·버튼·(보이면) 순위표
+	-- 모든 카드·배너가 피할 것: 상태 패널·KO 칩·버튼·(보이면) 순위표·중앙 문구·콤보. inst 는 매 샘플 현재 위치로 본다
+	-- (확대 중 배너와 함께 내려가는 centerInfo·comboBox 는 제자리 좌표로 고정해 비교하면 안 된다)
+	local others = {}
 	local function addObs(name, inst)
 		if inst and inst.Visible ~= false then
-			others[#others + 1] = { name = name, rect = rectOf(inst) }
+			others[#others + 1] = { name = name, inst = inst }
 		end
 	end
 	addObs("statusPanel", gui.statusPanel)
 	addObs("koChip", gui.koChip)
+	addObs("centerInfo", gui.centerInfo)
+	addObs("comboBox", gui.comboBox)
 	for _, key in ipairs(BUTTONS) do
 		addObs(key, gui[key] and gui[key].button)
 	end
@@ -887,6 +891,10 @@ for _, vp in ipairs(viewports) do
 		others[#others + 1] = { name = "btnRect" .. i, rect = { x = r.x, y = r.y + vp.inset, w = r.w, h = r.h } }
 	end
 	local timerRect = rectOf(gui.rollTimer)
+	local function orect(o)
+		return o.inst and rectOf(o.inst) or o.rect
+	end
+	local gearRect = rectOf(gui.gearButton)
 
 	local t0 = GAME.clock()
 	Hud.playRoll(gui, payload)
@@ -915,9 +923,13 @@ for _, vp in ipairs(viewports) do
 				fail(string.format("t=%.2f 카드%d 가 rollTimer 침범 %s × %s", t, i, describe(b), describe(timerRect)))
 			end
 			for _, o in ipairs(others) do
-				if overlap(b, o.rect) then
-					fail(string.format("t=%.2f 카드%d 가 %s 침범 %s × %s", t, i, o.name, describe(b), describe(o.rect)))
+				if overlap(b, orect(o)) then
+					fail(string.format("t=%.2f 카드%d 가 %s 침범 %s × %s", t, i, o.name, describe(b), describe(orect(o))))
 				end
+			end
+			-- gear: 확대(s>1)일 때만 지킨다(폰 세로 s=1 은 ~2px 겹침 허용)
+			if gui.slotScale.Scale > 1.0001 and overlap(b, gearRect) then
+				fail(string.format("t=%.2f 확대(%.2f) 중 카드%d 가 gear 침범 %s × %s", t, gui.slotScale.Scale, i, describe(b), describe(gearRect)))
 			end
 		end
 		if gui.banner.Visible then
@@ -939,9 +951,21 @@ for _, vp in ipairs(viewports) do
 				end
 			end
 			for _, o in ipairs(others) do
-				if overlap(br, o.rect) then
-					fail(string.format("t=%.2f 배너가 %s 와 겹침", t, o.name))
+				if overlap(br, orect(o)) then
+					fail(string.format("t=%.2f 배너가 %s 와 겹침 %s × %s", t, o.name, describe(br), describe(orect(o))))
 				end
+			end
+			if overlap(br, gearRect) then
+				fail(string.format("t=%.2f 배너가 gear 와 겹침", t))
+			end
+			-- 배너·중앙 문구·콤보는 같은 양만큼 함께 내려간다(제자리 대비 y 이동량이 같다)
+			local shift = br.y - vp.inset - M.bannerY
+			local ci, cb = rectOf(gui.centerInfo), rectOf(gui.comboBox)
+			if not approx(ci.y - vp.inset - M.centerY, shift, 0.01) or not approx(cb.y - vp.inset - M.comboY, shift, 0.01) then
+				fail(string.format("t=%.2f 배너(%.1f)·centerInfo(%.1f)·combo(%.1f) 이동량이 다름", t, shift, ci.y - vp.inset - M.centerY, cb.y - vp.inset - M.comboY))
+			end
+			if not ((gui.settingsPanel.ZIndex or 1) > (gui.banner.ZIndex or 1)) then
+				fail(string.format("settingsPanel.ZIndex(%s) 가 banner.ZIndex(%s) 보다 위가 아님", tostring(gui.settingsPanel.ZIndex), tostring(gui.banner.ZIndex)))
 			end
 			if not ((gui.banner.ZIndex or 1) > (gui.slotBar.ZIndex or 1)) then
 				fail("배너 ZIndex 가 슬롯 바보다 위가 아님")
@@ -956,11 +980,36 @@ for _, vp in ipairs(viewports) do
 	GAME.step(2.0)
 	Hud.cancelRoll(gui)
 end
-check("S7 확대+기울기 충돌 0: 14개 화면 전 구간 — 상단바(y<0)·화면 밖·ROLL 타이머(3번 카드)·KO 칩·상태 패널·터치/핫바 버튼 침범 없음 · 배너는 확대된 바·카드·태그 아래 · ZIndex 위",
+check("S7 확대+기울기 충돌 0: 14개 화면 전 구간 — 상단바(y<0)·화면 밖·ROLL 타이머(3번 카드)·KO 칩·상태 패널·터치/핫바 버튼·확대 시 gear 침범 없음 · 배너·중앙 문구·콤보는 함께 확대된 바·카드·태그 아래 · settingsPanel ZIndex > 배너",
 	s7Ok and s7Samples >= #viewports * 3 * 250 and s7Banner >= #viewports * 60, s7Detail .. string.format(" samples=%d bannerSamples=%d", s7Samples, s7Banner))
 check("S7b 화면별 확대·기울기 한도(정보): 넓은 PC 는 1.55배 · 상승 k=1, 좁은 화면은 scale≈1 · k↓",
 	geoNotes[4] ~= nil and string.find(geoNotes[4], "scale=1.55 k=1.0", 1, true) ~= nil and string.find(geoNotes[5], "scale=1.55 k=1.0", 1, true) ~= nil,
 	table.concat(geoNotes, " | "))
+
+-- S7c: 후보 배율 경계 — sMax 가 0.05 간격에 안 떨어져도(1.08) s=1.00 을 명시적으로 평가한다.
+--   확대(s>1)일 때만 막는 장애물(gear)을 바 전체에 깔아 1.08·1.03 은 모두 불가, 1.00 만 가능하게 만들면 (scale=1, k=1) 이어야 한다
+--   (옛 루프는 1.08→1.03→0.98 에서 멈춰 1배를 평가 못 하고 폴백 k=0 으로 떨어졌다)
+do
+	G.GUI_INSET = 36
+	G.SET_VIEWPORT(1280, 720)
+	Hud.applyLayout(gui, Vector2.new(1280, 720), false)
+	Hud.cancelRoll(gui)
+	local base = gui.metrics
+	local M2 = {}
+	for k, v in pairs(base) do
+		M2[k] = v
+	end
+	M2.w = base.slotBarW * 1.08 + base.side * 2
+	M2.statusW, M2.koW, M2.timerW, M2.btnRects, M2.boardShown = 0, 0, 0, {}, false
+	M2.gear = { x = 0, y = -100, w = M2.w, h = 2000 } -- 화면 전체를 덮는 확대 전용 장애물
+	local fake = { metrics = M2, slotCards = gui.slotCards }
+	local geo = Hud.rollGeometry(fake)
+	M2.gear = nil
+	local free = Hud.rollGeometry(fake)
+	check("S7c rollGeometry: sMax=1.08 에서도 s=1.00 을 평가한다 (확대 전용 장애물이 있으면 scale=1 · k=1, 없으면 1 초과 1.08 이하로 확대)",
+		approx(geo.scale, 1, 0.0001) and approx(geo.k, 1, 0.0001) and free.scale > 1.0001 and free.scale <= 1.08 + 0.0001,
+		string.format("blocked scale=%.2f k=%.1f d=%d | free scale=%.2f", geo.scale, geo.k, geo.d, free.scale))
+end
 
 -- 롤 도중 리사이즈: 확대 중이면 새 화면 크기에 맞게 즉시 재클램프(화면 폭을 넘지 않는다) · 롤이 끝났으면 건드리지 않는다
 G.GUI_INSET = 36
@@ -1582,6 +1631,8 @@ do
 		end
 	end
 	check("U53h 설정 패널: 360x640 · 844x390 · 800x600 · 480x720 에서 화면 밖으로 안 나감", okPanel)
+check("U53i 설정 패널 ZIndex > 결과 배너 ZIndex(확대 롤 중에도 패널이 배너 위)", (gui.settingsPanel.ZIndex or 1) > (gui.banner.ZIndex or 1),
+	string.format("panel=%s banner=%s", tostring(gui.settingsPanel.ZIndex), tostring(gui.banner.ZIndex)))
 end
 
 -- U54: PC/모바일 HUD 자동 감지(GetLastInputType) + 수동 전환
