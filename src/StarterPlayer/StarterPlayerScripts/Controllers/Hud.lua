@@ -506,9 +506,10 @@ local function tiltReserve(M)
 		local halfH = (cw / 2 * sin + ch / 2 * cos) * s
 		for i = 1, count do
 			local pos = M.cardPos[i]
-			local ly = pos.y + ch / 2 - (i - 1) * fx.RollTiltStepY * n
+			local ly = pos.y + ch / 2 + select(2, Hud.tiltFor(n, i, 1, 0, { cols = M.slotCols, rows = M.slotRows }, 0))
 			local cx = M.w / 2 + (pos.x + cw / 2 - M.slotBarW / 2) * s
-			local top = ly * s - halfH
+			-- 카드 윗변 위로 돌출되는 키캡·시너지 태그 높이(CardTagLift)도 위 줄과 겹치면 안 된다
+			local top = ly * s - halfH - C.CardTagLift * s
 			for _, t in ipairs(tops) do
 				if cx - halfW < t[2] and t[1] < cx + halfW then
 					need = math.max(need, -top)
@@ -609,7 +610,8 @@ function Hud.metrics(viewport, touch)
 	M.bannerH = math.max(C.BannerMinH, sc(C.BannerH))
 	M.centerH, M.comboH = C.CenterH, C.ComboH
 	local gap = math.max(C.BtnGap, sc(10))
-	local D0 = math.max(C.BtnMin, round(h * C.BtnRatio))
+	-- 지름 = 화면 높이 x BtnRatio, 단 큰 화면에서 과도하게 커지지 않게 PC 핫바 BtnMax · 터치 도크 TouchBtnMax 상한
+	local D0 = math.max(C.BtnMin, math.min(round(h * C.BtnRatio), touch and C.TouchBtnMax or C.BtnMax))
 	local D = D0
 	M.flowLimit = M.safe.y1
 
@@ -627,7 +629,11 @@ function Hud.metrics(viewport, touch)
 		Dfloor = math.max(C.BtnMin, math.floor(Dnom * C.BtnShrinkOk))
 		yb = availH - JUMP - gap
 	end
-	local function limitFor()
+	local function limitFor(beside)
+		if beside and mode == "portrait" then
+			-- 마지막 수단(아주 작은 세로 폰): 흐름 문구가 도크 옆(왼쪽)으로 비켜 서도록 점프 버튼 자리 위까지만 막는다
+			return availH - JUMP - M.pad
+		end
 		if mode == "desktop" then
 			return M.safe.y1 - Dnom - M.pad
 		elseif mode == "portrait" then
@@ -636,7 +642,7 @@ function Hud.metrics(viewport, touch)
 		return M.safe.y1
 	end
 
-	local function arrange(g, shrink)
+	local function arrange(g, shrink, beside)
 		M.slotGapY = g
 		M.slotY = M.topBottom + g
 		M.bannerH = math.max(C.BannerMinH, sc(C.BannerH))
@@ -645,7 +651,7 @@ function Hud.metrics(viewport, touch)
 		M.centerY = M.bannerY + M.bannerH + 4
 		M.comboY = M.centerY + M.centerH + 4
 		M.flowBottom = M.comboY + M.comboH
-		local limit = limitFor()
+		local limit = limitFor(beside)
 		local fits = M.flowBottom <= limit
 		if shrink and not fits then
 			local F = C.FlowMin
@@ -679,20 +685,25 @@ function Hud.metrics(viewport, touch)
 		end
 		return fits
 	end
-	-- 1) 흐름을 줄이지 않고 간격만 줄여 본다  2) 그래도 안 되면 흐름 줄 높이를 줄이며 다시 간격을 줄여 본다
+	-- 1) 흐름을 줄이지 않고 간격만 줄여 본다  2) 흐름 줄 높이를 줄이며 다시 간격을 줄여 본다
+	-- 3) (세로 폰만) 흐름이 도크 옆으로 비켜 서게 하고 간격을 줄여 본다
 	local fitted = false
-	for _, shrink in ipairs({ false, true }) do
+	local stages = { { false, false }, { true, false }, { true, true } }
+	for si, st in ipairs(stages) do
+		if st[2] and mode ~= "portrait" then
+			break
+		end
 		local g = desiredGap
-		fitted = arrange(g, shrink)
+		fitted = arrange(g, st[1], st[2])
 		while not fitted and g > M.pad do
 			g = math.max(M.pad, g - 4)
-			fitted = arrange(g, shrink)
+			fitted = arrange(g, st[1], st[2])
 		end
 		if fitted then
 			break
 		end
-		if shrink then
-			arrange(g, true)
+		if si == #stages or (si == 2 and mode ~= "portrait") then
+			arrange(g, st[1], st[2])
 		end
 	end
 	M.btn = D
@@ -1262,7 +1273,7 @@ function Hud.build(parentGui)
 	refs.slotBar, refs.barScale, refs.slotScale = slotBar, barScale, barScale
 	refs.slotCards = {}
 	refs.tiltN, refs.tiltAngle = 0, 0
-	refs.rollK, refs.rollD = 1, 0
+	refs.rollK, refs.rollD, refs.rollR = 1, 0, 0
 	refs.barEnlarged = false
 	-- 추세선: 카드 중심을 잇는 금색 선. 카드보다 뒤(ZIndex 0)에 두고 롤 중 기울기와 함께 돈다
 	refs.trendLine = frame(slotBar, {
@@ -1464,13 +1475,21 @@ function Hud.applyLayout(refs, viewport, touch)
 	end
 	-- 롤 도중 리사이즈: 확대 배율·기울기 상승량을 새 화면 크기에 맞춰 다시 정하고(확대 중일 때만),
 	-- 기울기·추세선을 새 기준 위치에 맞춰 다시 놓는다(진행 중이던 트윈은 끊고 현재 단계로 고정)
+	refs.rollStack = { cols = M.slotCols, rows = M.slotRows }
 	if refs.barEnlarged then
 		local geo = Hud.rollGeometry(refs)
-		refs.rollK, refs.rollD = geo.k, geo.d
+		refs.rollK, refs.rollD, refs.rollR = geo.k, geo.d, geo.r
 		pcall(function()
 			refs.barTween:Cancel()
 		end)
 		refs.slotScale.Scale = geo.scale
+	else
+		-- 롤이 끝났는데 원복 트윈이 도는 중(또는 확대가 남은 채)이면 여기서 끊고 1배로 맞춘다: 흐름 UI 가 확대 위치에 고착되지 않게
+		pcall(function()
+			refs.barTween:Cancel()
+		end)
+		refs.slotScale.Scale = 1
+		refs.rollR = 0
 	end
 	Hud.snapTilt(refs)
 
@@ -1823,20 +1842,34 @@ end
 
 -- k: y 상승량 배율(0..1), d: 모든 카드를 아래로 내리는 px(최대 RollTiltMaxDrop). 기본값 1, 0 은 스펙 수치 그대로다.
 -- Hud.rollGeometry 가 화면 크기에 맞춰 정한다(위 줄 칩·터치 버튼·상단바 침범 방지).
-function Hud.tiltFor(n, i, k, d)
+-- stack(선택): { cols, rows } 로 2줄 이상(모바일 세로 2+1)이면 "계단"을 윗줄 안에서만 만든다 — 열 번호(0,1)만큼 올라가고,
+-- 아랫줄(3번)은 올라가지 않고 오히려 r px 내려가(r×n/슬롯 수) 회전한 윗줄 카드와 겹치지 않는다. 한 줄이면 스펙 그대로 -(i-1)×step×n.
+function Hud.tiltFor(n, i, k, d, stack, r)
 	local fx = Config.Fx
 	if n == 0 then
 		return 0, 0
 	end
-	return -fx.RollTiltDeg * n, (k or 1) * -(i - 1) * fx.RollTiltStepY * n + (d or 0) * n / Config.SlotRoll.SlotCount
+	local count = Config.SlotRoll.SlotCount
+	local steps, drop = i - 1, 0
+	if stack and stack.rows and stack.rows > 1 then
+		local row = math.floor((i - 1) / stack.cols)
+		steps = (row == 0) and ((i - 1) % stack.cols) or 0
+		if row == stack.rows - 1 then
+			drop = (r or 0) * n / count
+		end
+	end
+	return -fx.RollTiltDeg * n, (k or 1) * -steps * fx.RollTiltStepY * n + (d or 0) * n / count + drop
 end
 
 -- 추세선 목표 상태(1번~마지막 카드 중심을 잇는 선분)
 local function trendGoal(refs, n)
 	local cards = refs.slotCards
-	local first, last = cards[1], cards[#cards]
-	local _, y1 = Hud.tiltFor(n, 1, refs.rollK, refs.rollD)
-	local _, y2 = Hud.tiltFor(n, #cards, refs.rollK, refs.rollD)
+	-- 한 줄이면 1번→마지막 카드, 2줄 이상이면 윗줄(1번→2번)의 우상향 선(아랫줄은 선에서 빠진다)
+	local stacked = refs.rollStack and refs.rollStack.rows > 1
+	local lastIdx = stacked and refs.rollStack.cols or #cards
+	local first, last = cards[1], cards[lastIdx]
+	local _, y1 = Hud.tiltFor(n, 1, refs.rollK, refs.rollD, refs.rollStack, refs.rollR)
+	local _, y2 = Hud.tiltFor(n, lastIdx, refs.rollK, refs.rollD, refs.rollStack, refs.rollR)
 	local x1, yy1 = first.baseX, first.baseY + y1
 	local x2, yy2 = last.baseX, last.baseY + y2
 	local dx, dy = x2 - x1, yy2 - yy1
@@ -1873,7 +1906,7 @@ local function applyTilt(refs, n, info)
 	refs.tiltN = n
 	refs.tiltAngle = (n == 0) and 0 or -Config.Fx.RollTiltDeg * n
 	for i, card in ipairs(refs.slotCards) do
-		local rot, y = Hud.tiltFor(n, i, refs.rollK, refs.rollD)
+		local rot, y = Hud.tiltFor(n, i, refs.rollK, refs.rollD, refs.rollStack, refs.rollR)
 		card.tiltY = y
 		local pos = UDim2.fromOffset(card.baseX, card.baseY + y)
 		if info then
@@ -1915,6 +1948,31 @@ function Hud.snapTilt(refs, n)
 	applyTilt(refs, n or refs.tiltN or 0, nil)
 end
 
+-- 회전한 두 사각형(OBB) 사이 거리 근사: 분리축 정리로 각 축의 간격 중 가장 큰 값(겹치면 음수).
+-- box = { cx, cy, w, h, rot(도, Roblox 시계 방향 +) }
+function Hud.obbGap(a, b)
+	local function axes(box)
+		local t = math.rad(box.rot)
+		local c, s = math.cos(t), math.sin(t)
+		return { { c, s }, { -s, c } }
+	end
+	local function project(box, ax)
+		local half = (box.w / 2) * math.abs(ax[1] * math.cos(math.rad(box.rot)) + ax[2] * math.sin(math.rad(box.rot)))
+			+ (box.h / 2) * math.abs(-ax[1] * math.sin(math.rad(box.rot)) + ax[2] * math.cos(math.rad(box.rot)))
+		local center = box.cx * ax[1] + box.cy * ax[2]
+		return center - half, center + half
+	end
+	local best = -math.huge
+	for _, set in ipairs({ axes(a), axes(b) }) do
+		for _, ax in ipairs(set) do
+			local a0, a1 = project(a, ax)
+			local b0, b1 = project(b, ax)
+			best = math.max(best, math.max(b0 - a1, a0 - b1))
+		end
+	end
+	return best
+end
+
 -- 롤 중 슬롯 바(확대 + 3번 정지 기울기)가 다른 HUD 를 침범하지 않게 배율 scale, y 상승 배율 k, 아래로 내림 d 를 정한다.
 -- 장애물: 위 줄 칩(상태 패널·ROLL 타이머·KO 칩, 모든 카드) · 터치 버튼(M.btnRects) · 순위표(보일 때) · 화면 가장자리/상단바(y<0).
 -- ⚙ 버튼은 s > 1 확대 시에만 넣는다. 확대된 바 아래로 내려가는 배너·문구·콤보 흐름이 PC 핫바를 넘지 않는 것도 조건이다.
@@ -1927,7 +1985,7 @@ function Hud.rollGeometry(refs)
 	local want = fx.RollBarScale
 	local count = refs and refs.slotCards and #refs.slotCards or 0
 	if not M or count == 0 then
-		return { scale = want, k = 1, d = 0 }
+		return { scale = want, k = 1, d = 0, r = 0 }
 	end
 	local obstacles = {}
 	-- onlyEnlarged: 확대(s>1)일 때만 피한다(1배 롤은 폰 세로에서 ⚙ 와 1번 카드 모서리가 겹치는 걸 허용)
@@ -1949,19 +2007,23 @@ function Hud.rollGeometry(refs)
 
 	local cardW, cardH = M.cardW, M.cardH
 	local barW = M.slotBarW
-	local function fits(s, k, d)
+	local stack = { cols = M.slotCols or count, rows = M.slotRows or 1 }
+	local lift = C.CardTagLift -- 카드 윗변 위로 돌출되는 키캡·시너지 태그(외곽선 포함)
+	local function fits(s, k, d, r)
 		for n = 0, count do
 			local theta = math.rad(fx.RollTiltDeg * n)
 			local sin, cos = math.sin(theta), math.cos(theta)
 			local halfW = (cardW / 2 * cos + cardH / 2 * sin) * s
 			local halfH = (cardW / 2 * sin + cardH / 2 * cos) * s
+			local boxes = {}
 			for i = 1, count do
 				local pos = M.cardPos[i]
 				local lx = round(pos.x + cardW / 2) -- applyLayout 이 놓는 반올림된 좌표 그대로
-				local ly = round(pos.y + cardH / 2) + select(2, Hud.tiltFor(n, i, k, d))
+				local ly = round(pos.y + cardH / 2) + select(2, Hud.tiltFor(n, i, k, d, stack, r))
 				local cx = round(M.w / 2) + (lx - barW / 2) * s
 				local cy = round(M.slotY) + ly * s
-				local x0, x1, y0, y1 = cx - halfW, cx + halfW, cy - halfH, cy + halfH
+				boxes[i] = { cx = cx, cy = cy, w = cardW * s, h = cardH * s, rot = -fx.RollTiltDeg * n }
+				local x0, x1, y0, y1 = cx - halfW, cx + halfW, cy - halfH - lift * s, cy + halfH
 				if x0 < 0 or x1 > M.w or y0 < 0 then
 					return false
 				end
@@ -1971,15 +2033,23 @@ function Hud.rollGeometry(refs)
 					end
 				end
 			end
+			-- 카드끼리: 회전한 사각형(OBB) 둘이 겹치지 않는다(1px 여유)
+			for i = 1, count do
+				for j = i + 1, count do
+					if Hud.obbGap(boxes[i], boxes[j]) < 1 then
+						return false
+					end
+				end
+			end
 		end
 		return true
 	end
 	-- 확대된 바 아래로 내려간 흐름(배너·중앙 문구·콤보)이 핫바(PC)·화면 아래를 넘지 않는다
-	local function flowFits(s)
-		if s <= 1.0001 then
+	local function flowFits(s, r, d)
+		if s <= 1.0001 and r + d <= 0 then
 			return true
 		end
-		local shift = math.max(0, M.slotY + M.slotBarH * s + fx.RollBannerGap - M.bannerY)
+		local shift = math.max(0, M.slotY + M.slotBarH * s + (r + d) * s + fx.RollBannerGap - M.bannerY)
 		return M.flowBottom + shift <= (M.flowLimit or M.safe.y1)
 	end
 
@@ -1997,23 +2067,30 @@ function Hud.rollGeometry(refs)
 	if #candidates == 0 or candidates[#candidates] > 1 then
 		candidates[#candidates + 1] = 1
 	end
+	-- 2줄 이상(모바일 세로 2+1)에서만 아랫줄을 내리는 양 r 을 탐색한다(0, 4, 8 .. RollStackDrop)
+	local rMax = (stack.rows > 1) and fx.RollStackDrop or 0
 	for _, cand in ipairs(candidates) do
-		if flowFits(cand) then
-			for ki = 10, 0, -1 do
-				local k = ki / 10
-				for d = 0, fx.RollTiltMaxDrop do
-					-- 기울기 계단이 이 연출의 주인공: 조금이라도 올라가는(k>0) 조합이 k=0 인 조합(확대만 큰 것)을 항상 이긴다
-					local score = 0.35 * (cand - 1) / span + k + (k > 0 and 1 or 0)
-					if score > bestScore and fits(cand, k, d) then
-						best, bestScore = { scale = cand, k = k, d = d }, score
-						break -- 같은 s,k 에서는 d 가 작을수록 좋다
+		for r = 0, rMax, 4 do
+			do
+				for ki = 10, 0, -1 do
+					local k = ki / 10
+					for d = 0, fx.RollTiltMaxDrop do
+						if not flowFits(cand, r, d) then
+							break
+						end
+						-- 기울기 계단이 이 연출의 주인공: 조금이라도 올라가는(k>0) 조합이 k=0 인 조합(확대만 큰 것)을 항상 이긴다. r 은 작을수록 좋다.
+						local score = 0.35 * (cand - 1) / span + k + (k > 0 and 1 or 0) - r * 0.001
+						if score > bestScore and fits(cand, k, d, r) then
+							best, bestScore = { scale = cand, k = k, d = d, r = r }, score
+							break -- 같은 s,k,r 에서는 d 가 작을수록 좋다
+						end
 					end
 				end
 			end
 		end
 	end
 	-- 어떤 조합도 안 맞는 극단적으로 좁은 화면: 확대·상승 없이 최대로 내린 상태
-	return best or { scale = 1, k = 0, d = fx.RollTiltMaxDrop }
+	return best or { scale = 1, k = 0, d = fx.RollTiltMaxDrop, r = rMax }
 end
 
 function Hud.barScaleFor(refs)
@@ -2026,8 +2103,10 @@ local FLOW_KEYS = { "banner", "centerInfo", "comboBox" }
 
 function Hud.flowShift(refs, s)
 	local M = refs.metrics
-	if s > 1.0001 then
-		return math.max(0, M.slotY + M.slotBarH * s + Config.Fx.RollBannerGap - M.bannerY)
+	-- 롤 중 카드가 아래로 내려가는 만큼(전체 d + 2줄 배치 아랫줄 r)도 함께 내려간다(롤 중에만)
+	local r = refs.barEnlarged and ((refs.rollR or 0) + (refs.rollD or 0)) or 0
+	if s > 1.0001 or r > 0 then
+		return math.max(0, M.slotY + M.slotBarH * s + r * s + Config.Fx.RollBannerGap - M.bannerY)
 	end
 	return 0
 end
@@ -2076,7 +2155,8 @@ function Hud.placeFlow(refs)
 		end)
 	end
 	refs.flowTweens = {}
-	local s = refs.slotScale and refs.slotScale.Scale or 1
+	-- 롤이 끝났으면(barEnlarged=false) 원복 트윈이 도는 중이어도 1배 기준으로 놓는다
+	local s = (refs.barEnlarged and refs.slotScale) and refs.slotScale.Scale or 1
 	for _, key in ipairs(FLOW_KEYS) do
 		local y, w, h, x = Hud.flowRect(refs, key, s)
 		putRect(refs[key], { x = x, y = y, w = w, h = h })
@@ -2397,7 +2477,7 @@ function Hud.playRoll(refs, payload)
 	local order = KitTable.EnabledOrder
 	-- 롤 시작: 슬롯 바 확대(결과 확인 뒤 원복). 화면 크기에 맞춘 배율·기울기 상승 배율을 한 번에 정한다
 	local geo = Hud.rollGeometry(refs)
-	refs.rollK, refs.rollD = geo.k, geo.d
+	refs.rollK, refs.rollD, refs.rollR = geo.k, geo.d, geo.r
 	refs.barEnlarged = true
 	tweenBarScale(refs, geo.scale)
 	for _, card in ipairs(refs.slotCards) do
@@ -2540,9 +2620,11 @@ function Hud.updateBoard(refs, state)
 	local list = state.board or {}
 	local myRank = me and me.rank or nil
 	local rk = refs.rankBox or { w = 76, h = 14, size = 12 }
-	setFitText(refs.rankLabel,
-		myRank and string.format("#%d / %d", myRank, math.max(myRank, state.count or myRank)) or "#- / -",
-		rk.size, C.OddsMinText, rk.w, rk.h)
+	-- 순위(보조)는 KO 문구(주)보다 작거나 같은 글자: KO 가 좁은 칩에서 줄어들면 순위도 따라 줄인다
+	local rankText = myRank and string.format("#%d / %d", myRank, math.max(myRank, state.count or myRank)) or "#- / -"
+	local rankSize = fitSize({ rankText }, rk.size, C.OddsMinText, rk.w, rk.h, 1)
+	refs.rankLabel.Text = rankText
+	refs.rankLabel.TextSize = math.min(rankSize, refs.koLabel.TextSize)
 	local nameW, nameSize = refs.boardNameW or 80, refs.boardSize or 12
 	local function setName(label, text)
 		fitOneLine(label, text, nameSize, C.OddsMinText, nameW, refs.metrics and refs.metrics.boardRowH or 18)
@@ -2582,7 +2664,7 @@ function Hud.updateBoard(refs, state)
 end
 
 ----------------------------------------------------------------- 키캡 · 입력 모드
-local function setKeycapText(pill, text)
+local function setKeycapText(pill, text, maxW)
 	if not pill then
 		return
 	end
@@ -2590,8 +2672,8 @@ local function setKeycapText(pill, text)
 	if label then
 		label.Text = text
 	end
-	-- 긴 키 이름이 슬롯 카드/버튼을 넘치지 않게 폭 상한(58)
-	pill.Size = UDim2.fromOffset(clamp(10 + 7 * #text, 28, 58), 16)
+	-- 긴 키 이름이 슬롯 카드/버튼을 넘치지 않게 폭 상한(58, 버튼은 지름 D, 카드는 카드 폭의 절반)
+	pill.Size = UDim2.fromOffset(keycapWidth(text, maxW), pill.Size.Y.Offset > 0 and pill.Size.Y.Offset or 18)
 end
 
 -- labels: { attackButton = "LMB", skillButton = "E", ..., slot1 = "1", ... } (Input.keycapLabels())
@@ -2603,12 +2685,12 @@ function Hud.setKeycaps(refs, labels)
 	for _, name in ipairs({ "attackButton", "skillButton", "ultButton", "guardButton", "dashButton" }) do
 		local b = refs[name]
 		if b and labels[name] then
-			setKeycapText(b.keycap, labels[name])
+			setKeycapText(b.keycap, labels[name], b.size)
 		end
 	end
 	for i, card in ipairs(refs.slotCards or {}) do
 		if labels["slot" .. i] then
-			setKeycapText(card.keycap, labels["slot" .. i])
+			setKeycapText(card.keycap, labels["slot" .. i], math.max(28, round((card.cardW or 128) / 2) - 12))
 			Hud.layoutCard(card, card.cardW, card.cardH, refs.keycapsOn ~= false)
 		end
 	end
@@ -2748,6 +2830,7 @@ function Hud.bindSettings(refs, api)
 		textLabel(row, {
 			Name = "Label", Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.3, -10, 1, 0),
 			TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Text = action.label,
+			TextColor3 = COLORS.paper, -- 행 배경이 어두운 잉크색이라 종이색 글자(대비 확보)
 		})
 		local buttons = {}
 		for slot = 1, 2 do
@@ -2784,7 +2867,8 @@ function Hud.refreshKeys(refs)
 		for slot, b in ipairs(refs.keyButtons[action.id]) do
 			local waiting = refs.capturing and refs.capturing.action == action.id and refs.capturing.slot == slot
 			b.Text = waiting and "키 입력…" or api.keyLabel(api.getKey(action.id, slot))
-			b.BackgroundColor3 = waiting and COLORS.turquoiseDark or COLORS.ink
+			b.BackgroundColor3 = waiting and COLORS.teal or COLORS.ink
+			b.TextColor3 = waiting and COLORS.ink or COLORS.paper -- 청록 면(대기)은 잉크 글자, 잉크 면은 종이 글자
 		end
 	end
 	Hud.setKeycaps(refs, api.keycapLabels())

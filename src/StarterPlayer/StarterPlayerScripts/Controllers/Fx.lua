@@ -1102,7 +1102,10 @@ function Fx.new(refs)
 					local target = killCamState.target
 					if target then
 						local here = camera.CFrame.Position
-						camera.CFrame = camera.CFrame:Lerp(CFrame.lookAt(here, target), K.turn * k)
+						-- 킬러가 카메라와 같은 자리면 lookAt 이 영벡터로 NaN 이 된다: 건너뛴다
+						if (target - here).Magnitude > 1e-3 then
+							camera.CFrame = camera.CFrame:Lerp(CFrame.lookAt(here, target), K.turn * k)
+						end
 					end
 				end
 				if punchVec.Magnitude > 0 then

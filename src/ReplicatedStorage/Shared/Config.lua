@@ -298,7 +298,9 @@ Config.Fx = {
 	RollBannerGap = 12,
 	-- 3번 정지 기울기가 위 줄(ROLL 타이머·KO 칩)·상단바·터치 버튼을 침범하지 않게 Hud.rollGeometry 가 y 상승량을 줄이거나(k)
 	-- 모든 카드를 아래로 내릴 수 있는(d) 최대 px. 넓은 화면은 k=1, d=0 이라 스펙 수치 그대로다.
-	RollTiltMaxDrop = 4,
+	RollTiltMaxDrop = 8,
+	-- 모바일 세로 2+1 배치에서 아랫줄(3번)을 내리는 최대 px(r×n/3). 회전한 윗줄 카드와 겹치지 않게 Hud.rollGeometry 가 정한다.
+	RollStackDrop = 12,
 	-- 예고 맥박: 2번 정지 후 RollTeaseDelay 뒤 첫 맥박, RollTeaseLead/2 간격 두 번, 마지막 맥박 후 RollTeaseLead/2 뒤 3번 정지.
 	-- 1·2번이 같을 때만 3번 정지가 그만큼 늦어진다(Hud.rollSchedule 이 Hud·Fx 공용 계산).
 	RollTeaseLead = 0.34,
@@ -401,11 +403,14 @@ Config.Hud = {
 	-- 롤 확대·기울기는 Config.Fx.RollBarScale / RollTilt* 가 정한다. 상단 칩·ROLL 타이머와 슬롯 바 사이 세로 간격은
 	-- 확대된 바가 기울어 올라가는 높이만큼 확보하되(Hud.tiltReserve) 이 값(px)을 넘기지 않고, 아래 흐름이 모자라면 줄인다.
 	TiltGapMax = 96,
+	CardTagLift = 11, -- 카드 윗변 위로 돌출되는 키캡·시너지 태그 높이(18px 알약의 절반 9 + 외곽선 2). 롤 확대 시 x1.55
 	SlotMaxY = 0.30, -- 슬롯 바 윗변이 놓일 수 있는 가장 낮은 위치(HUD 높이 비율)
 	-- 행동 버튼 5개: 지름 = 화면 높이 x BtnRatio (최소 BtnMin). 세로 화면은 폭의 BtnPortraitMaxW 를 넘지 않는다.
 	BtnRatio = 0.12,
 	BtnMin = 44,
-	BtnShrinkOk = 0.8, -- 세로 화면에서 슬롯 바 위 간격을 지키려고 버튼을 줄여도 되는 하한(지름 비율)
+	BtnMax = 88, -- PC 핫바 버튼 지름 상한(1920x1080 이상에서 과대 방지)
+	TouchBtnMax = 96, -- 터치 도크 버튼 지름 상한(태블릿)
+	BtnShrinkOk = 0.7, -- 세로 화면에서 슬롯 바 위 간격을 지키려고 버튼을 줄여도 되는 하한(지름 비율)
 	BtnGap = 8,
 	BtnPortraitMaxW = 0.2,
 	JumpReserve = 140, -- 모바일 점프 버튼 자리(우하단 정사각형)

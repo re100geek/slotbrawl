@@ -2484,7 +2484,7 @@ end)()
 	local diaOk, diaDetail = true, ""
 	for _, vp in ipairs(S_REF) do
 		setVp(vp)
-		local want = math.max(CH.BtnMin, math.floor(CH.BtnRatio * vp.h + 0.5))
+		local want = math.max(CH.BtnMin, math.min(math.floor(CH.BtnRatio * vp.h + 0.5), vp.touch and CH.TouchBtnMax or CH.BtnMax))
 		for _, key in ipairs(BUTTONS) do
 			local r = rectOf(gui[key].button)
 			if math.abs(r.w - want) > 1.5 or math.abs(r.h - want) > 1.5 or r.w ~= r.h then
@@ -2631,6 +2631,251 @@ end)()
 		end
 	end
 	check(string.format("S22 safe rect(상 8%% · 하 6%% · 좌우 4%%) 안: 패널·버튼·카드 %d개 요소 (18개 화면)", s22N), s22Ok and s22N >= 200, s22Detail)
+
+	-- ---- 블라인드 리뷰 수정 회귀 검사 (S24~S30) ----
+	local S_EXTRA = {
+		{ name = "360x844 세로 폰", w = 360, h = 844, inset = 44, touch = true },
+	}
+	local S_WIDE = {}
+	for _, vp in ipairs(S_ALL) do
+		S_WIDE[#S_WIDE + 1] = vp
+	end
+	for _, vp in ipairs(S_EXTRA) do
+		S_WIDE[#S_WIDE + 1] = vp
+	end
+	local PHONES = { "360x844 세로 폰", "390x844 모바일 세로", "360x640 작은 폰", "375x667 구형 폰 세로" }
+	local function obbOf(c)
+		local r = rectOf(c.button)
+		local u = c.scale.Scale
+		return { cx = r.x + r.w / 2, cy = r.y + r.h / 2, w = r.w / u, h = r.h / u, rot = c.button.Rotation }
+	end
+	local rollPayload = function()
+		return { slots = { kitIds[1], kitIds[2], kitIds[3] }, rarities = { "common", "rare", "epic" }, synergy = { kind = "triple", kitId = kitIds[1] } }
+	end
+
+	-- S24: 카드↔카드 회전 OBB 비겹침(롤 전 구간) + 2+1 스택은 윗줄만 계단·추세선 우상향
+	local obbOk, obbDetail, obbSamples, stackSeen = true, "", 0, 0
+	for _, vp in ipairs(S_WIDE) do
+		setVp(vp)
+		Hud.cancelRoll(gui)
+		fillCards(kitIds[1], kitIds[2], kitIds[3])
+		local rows = gui.metrics.slotRows
+		Hud.playRoll(gui, rollPayload())
+		local sched = Hud.rollSchedule({ kitIds[1], kitIds[2], kitIds[3] })
+		local maxRot = 0
+		for _ = 1, math.floor((sched.total + 0.3) / 0.01) do
+			GAME.step(0.01)
+			local boxes = {}
+			for i, c in ipairs(gui.slotCards) do
+				boxes[i] = obbOf(c)
+				maxRot = math.max(maxRot, math.abs(boxes[i].rot))
+			end
+			for i = 1, #boxes do
+				for j = i + 1, #boxes do
+					obbSamples = obbSamples + 1
+					local gap = Hud.obbGap(boxes[i], boxes[j])
+					if gap < 0.99 then
+						obbOk = false
+						obbDetail = string.format("%s 카드%d×카드%d gap=%.2f rot=%.0f", vp.name, i, j, gap, boxes[i].rot)
+					end
+				end
+			end
+			if rows > 1 and gui.tiltN == 3 then
+				-- 2+1: 3번 카드는 올라가지 않는다(윗줄만 계단), 추세선은 1→2번을 잇는 우상향
+				local c3 = gui.slotCards[3]
+				local _, y1 = Hud.tiltFor(3, 1, gui.rollK, gui.rollD, gui.rollStack, gui.rollR)
+				local _, y2 = Hud.tiltFor(3, 2, gui.rollK, gui.rollD, gui.rollStack, gui.rollR)
+				local _, y3 = Hud.tiltFor(3, 3, gui.rollK, gui.rollD, gui.rollStack, gui.rollR)
+				local cx = gui.slotCards[2].baseX - gui.slotCards[1].baseX
+				local want = math.deg(math.atan((y2 - y1) / cx))
+				if y3 < -0.01 or y2 > y1 + 0.001 or math.abs(gui.trendLine.Rotation - want) > 0.05 or gui.trendLine.Rotation > 0 then
+					obbOk = false
+					obbDetail = string.format("%s 2+1 계단/추세선 이상 y=%.1f/%.1f/%.1f line=%.2f want=%.2f", vp.name, y1, y2, y3, gui.trendLine.Rotation, want)
+				end
+				stackSeen = stackSeen + 1
+			end
+		end
+		Hud.cancelRoll(gui)
+	end
+	check(string.format("S24 롤 중 카드↔카드 회전 OBB 비겹침(%d쌍 샘플 · 360x844/390x844/360x640/375x667 포함) · 2+1 은 윗줄만 계단 · 추세선 우상향", obbSamples),
+		obbOk and obbSamples > 19 * 3 * 250 and stackSeen > 0, obbDetail .. " stack=" .. stackSeen)
+
+	-- 2+1 대상 4개 폰이 실제로 2줄 배치인지(검사 전제)
+	local phoneRows = {}
+	for _, vp in ipairs(S_WIDE) do
+		for _, name in ipairs(PHONES) do
+			if vp.name == name then
+				setVp(vp)
+				phoneRows[#phoneRows + 1] = tostring(gui.metrics.slotRows)
+			end
+		end
+	end
+	check("S24b 360x844 · 390x844 · 360x640 · 375x667 모두 2+1(슬롯 2줄) 배치", #phoneRows == 4 and table.concat(phoneRows, "") == "2222", table.concat(phoneRows, ","))
+
+	-- S25: 돌출 키캡·시너지 태그(CardTagLift x 확대 배율)까지 상단 칩(상태 패널·ROLL 타이머·KO 칩) 침범 0
+	local tagOk, tagDetail, tagSamples = true, "", 0
+	for _, vp in ipairs(S_WIDE) do
+		setVp(vp)
+		Hud.cancelRoll(gui)
+		fillCards(kitIds[1], kitIds[2], kitIds[3])
+		local top = {}
+		for _, key in ipairs({ "statusPanel", "rollTimer", "koChip" }) do
+			top[key] = rectOf(gui[key])
+		end
+		Hud.playRoll(gui, rollPayload())
+		local sched = Hud.rollSchedule({ kitIds[1], kitIds[2], kitIds[3] })
+		for _ = 1, math.floor((sched.total + 0.3) / 0.02) do
+			GAME.step(0.02)
+			local sc = gui.slotScale.Scale
+			for i, c in ipairs(gui.slotCards) do
+				tagSamples = tagSamples + 1
+				local b = cardBox(c)
+				local lifted = { x = b.x, y = b.y - CH.CardTagLift * sc, w = b.w, h = b.h + CH.CardTagLift * sc }
+				for key, r in pairs(top) do
+					if overlap(lifted, r) then
+						tagOk = false
+						tagDetail = string.format("%s 카드%d 태그 × %s", vp.name, i, key)
+					end
+				end
+			end
+		end
+		Hud.cancelRoll(gui)
+	end
+	check(string.format("S25 돌출 키캡/시너지 태그(+%dpx x 확대) 포함 상단 칩 침범 0px (%d 해상도 · %d 샘플)", CH.CardTagLift, #S_WIDE, tagSamples),
+		tagOk and tagSamples > 19 * 3 * 100, tagDetail)
+
+	-- S26: PC 조작키 설정 패널 대비(WCAG 4.5:1): 행 라벨(종이색) · 키 버튼 · 입력 대기 버튼
+	local contrastOk, contrastDetail = true, ""
+	setVp(S_REF[2])
+	local rowCount = 0
+	for _, row in ipairs(gui.settingsRows:GetChildren()) do
+		if row.Name:find("^Row_") then
+			rowCount = rowCount + 1
+			local label = row:FindFirstChild("Label")
+			-- 배경: 패널(잉크) 위에 얹힌 반투명 잉크 행 = 사실상 잉크
+			if not label or Hud.contrast(label.TextColor3, row.BackgroundColor3) < CH.MinContrast then
+				contrastOk = false
+				contrastDetail = row.Name .. " 라벨 대비 " .. (label and string.format("%.2f", Hud.contrast(label.TextColor3, row.BackgroundColor3)) or "라벨 없음")
+			end
+		end
+	end
+	for id, buttons in pairs(gui.keyButtons) do
+		for slot, b in ipairs(buttons) do
+			if Hud.contrast(b.TextColor3, b.BackgroundColor3) < CH.MinContrast then
+				contrastOk = false
+				contrastDetail = string.format("%s[%d] 키 버튼 대비 %.2f", id, slot, Hud.contrast(b.TextColor3, b.BackgroundColor3))
+			end
+		end
+	end
+	gui.keyButtons.dash[1].Activated:Fire()
+	local waitBtn = gui.keyButtons.dash[1]
+	local waitContrast = Hud.contrast(waitBtn.TextColor3, waitBtn.BackgroundColor3)
+	local waiting = waitBtn.Text == "키 입력…"
+	if not waiting or waitContrast < CH.MinContrast or waitBtn.TextColor3 ~= Hud.COLORS.ink then
+		contrastOk = false
+		contrastDetail = string.format("대기 버튼 waiting=%s 대비 %.2f", tostring(waiting), waitContrast)
+	end
+	InputModule.cancelCapture()
+	Hud.refreshKeys(gui)
+	check(string.format("S26 설정 패널 대비 >= 4.5:1: 행 라벨 %d개(종이색) · 키 버튼 · 입력 대기 버튼(청록 면 + 잉크 글자)", rowCount),
+		contrastOk and rowCount == 8, contrastDetail)
+
+	-- S27: 버튼 지름 상한 — PC 핫바 BtnMax · 터치 도크 TouchBtnMax
+	local capOk, capDetail = true, ""
+	for _, vp in ipairs(S_WIDE) do
+		setVp(vp)
+		local cap = vp.touch and CH.TouchBtnMax or CH.BtnMax
+		for _, key in ipairs(BUTTONS) do
+			local r = rectOf(gui[key].button)
+			if r.w > cap + 0.5 then
+				capOk = false
+				capDetail = string.format("%s %s %d > %d", vp.name, key, r.w, cap)
+			end
+		end
+	end
+	setVp(S_REF[1])
+	local big1080 = rectOf(gui.attackButton.button).w
+	setVp({ name = "2560x1440", w = 2560, h = 1440, inset = 36, touch = false })
+	local big1440 = rectOf(gui.attackButton.button).w
+	setVp({ name = "768x1024", w = 768, h = 1024, inset = 36, touch = true })
+	local tablet = rectOf(gui.attackButton.button).w
+	check(string.format("S27 버튼 지름 상한: 1920x1080=%d · 2560x1440=%d (PC <= %d) · 768x1024=%d (터치 <= %d)", big1080, big1440, CH.BtnMax, tablet, CH.TouchBtnMax),
+		capOk and big1080 == CH.BtnMax and big1440 == CH.BtnMax and tablet == CH.TouchBtnMax, capDetail)
+
+	-- S28: 롤이 끝난 뒤(barEnlarged=false) 원복 트윈 도중 리사이즈 → 흐름 UI 가 확대 위치에 고착되지 않는다
+	local stuckOk, stuckDetail = true, ""
+	for _, vp in ipairs({ S_REF[2], S_EXTRA[1], S_REF[4] }) do
+		setVp(vp)
+		Hud.cancelRoll(gui)
+		Hud.playRoll(gui, rollPayload())
+		GAME.step(0.4)
+		-- 원복 트윈 중간 상태를 만든다: 롤 종료 표시 + 아직 커진 배율(모형 트윈은 즉시 끝나므로 직접 놓는다)
+		gui.barEnlarged = false
+		gui.slotScale.Scale = 1.3
+		Hud.applyLayout(gui, Vector2.new(vp.w, vp.h), vp.touch)
+		local M = gui.metrics
+		if gui.slotScale.Scale ~= 1 then
+			stuckOk = false
+			stuckDetail = vp.name .. " 배율 " .. gui.slotScale.Scale
+		end
+		for _, pair in ipairs({ { "banner", M.bannerY }, { "centerInfo", M.centerY }, { "comboBox", M.comboY } }) do
+			local r = rectOf(gui[pair[1]])
+			if math.abs(r.y - vp.inset - pair[2]) > 0.01 then
+				stuckOk = false
+				stuckDetail = string.format("%s %s y=%.1f want=%.1f", vp.name, pair[1], r.y - vp.inset, pair[2])
+			end
+		end
+		GAME.step(5)
+		Hud.cancelRoll(gui)
+	end
+	check("S28 롤 종료(barEnlarged=false) 뒤 리사이즈: 슬롯 바 1배 · 배너/중앙 문구/콤보가 제자리(M.*Y)", stuckOk, stuckDetail)
+
+	-- S29: KO 칩 글자 위계 — 주(KO)가 보조(순위)보다 작아지지 않는다
+	local rankOk, rankDetail = true, ""
+	for _, vp in ipairs(S_WIDE) do
+		setVp(vp)
+		Hud.update(gui, {
+			mode = "ffa", rollIn = 12, count = 24, board = {},
+			me = { alive = true, hp = 80, maxHp = 100, ultGauge = 10, ko = 15, streak = 3, rank = 24,
+				slots = { kitIds[1], kitIds[2], kitIds[3] }, activeSlot = 1, skillCd = { 0, 0, 0 }, synergy = {} },
+		})
+		if gui.koLabel.TextSize < gui.rankLabel.TextSize then
+			rankOk = false
+			rankDetail = string.format("%s KO=%d 순위=%d", vp.name, gui.koLabel.TextSize, gui.rankLabel.TextSize)
+		end
+	end
+	setVp(S_REF[4])
+	Hud.update(gui, {
+		mode = "ffa", rollIn = 12, count = 24, board = {},
+		me = { alive = true, hp = 80, maxHp = 100, ultGauge = 10, ko = 15, streak = 3, rank = 24,
+			slots = { kitIds[1], kitIds[2], kitIds[3] }, activeSlot = 1, skillCd = { 0, 0, 0 }, synergy = {} },
+	})
+	check(string.format("S29 koChip 글자 위계: KO >= 순위 (모든 화면, 640x360 KO=%d 순위=%d)", gui.koLabel.TextSize, gui.rankLabel.TextSize), rankOk, rankDetail)
+
+	-- S30: 긴 키 이름도 키캡 폭이 버튼 지름·카드 절반을 넘지 않는다
+	local capW, capWDetail = true, ""
+	for _, vp in ipairs(S_WIDE) do
+		if not vp.touch then
+			setVp(vp)
+			Hud.setKeycaps(gui, { attackButton = "Right Shift", skillButton = "RightControl", ultButton = "Backspace",
+				guardButton = "LeftAlt", dashButton = "Return", slot1 = "Right Shift", slot2 = "RightControl", slot3 = "Backspace" })
+			for _, key in ipairs(BUTTONS) do
+				local b = gui[key]
+				if b.keycap.Size.X.Offset > b.size + 0.01 then
+					capW = false
+					capWDetail = string.format("%s %s 키캡 %d > D %d", vp.name, key, b.keycap.Size.X.Offset, b.size)
+				end
+			end
+			for i, c in ipairs(gui.slotCards) do
+				if c.keycap.Size.X.Offset > math.max(28, math.floor(c.cardW / 2 + 0.5) - 12) + 0.01 then
+					capW = false
+					capWDetail = string.format("%s 카드%d 키캡 %d", vp.name, i, c.keycap.Size.X.Offset)
+				end
+			end
+			Hud.setKeycaps(gui, { attackButton = "LMB", skillButton = "E", ultButton = "R", guardButton = "F", dashButton = "Q", slot1 = "1", slot2 = "2", slot3 = "3" })
+		end
+	end
+	check("S30 setKeycaps: 긴 키 이름에서도 키캡 폭 <= 버튼 지름 D · 카드 폭의 절반", capW, capWDetail)
 
 	setVp({ w = 390, h = 844, inset = baseInset, touch = true })
 	G.GUI_INSET = baseInset
