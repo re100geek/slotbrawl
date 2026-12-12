@@ -19,7 +19,7 @@ Working agreement for anyone (including AI coding agents) touching this repo.
 ```bash
 python3 tools/check_lua.py        # parse all Luau files
 python3 tools/sim/run.py          # server behaviour (97 checks)
-python3 tools/sim/run_client.py   # HUD layout + Fx/Cutscene (328 checks)
+python3 tools/sim/run_client.py   # HUD layout + Fx/Cutscene (348 checks)
 python3 tools/build_rbxlx.py      # Rojo build + byte comparison
 ```
 

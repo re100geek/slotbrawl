@@ -270,14 +270,35 @@ Config.Fx = {
 	DebrisLife = 3.5,
 	DustLife = 0.45,
 	SparkLife = 0.22,
-	-- 슬롯 롤: 릴이 도는 시간(첫 슬롯이 멈추는 시각)과 왼쪽부터 하나씩 멈추는 간격
-	RollFirstStop = 0.45,
-	RollStagger = 0.22,
-	RollPopScale = 1.12, -- 슬롯 바가 이미 Config.Hud.RollZoom 배로 커진 상태에서 얹는 펀치
+	-- 슬롯 롤: 릴이 도는 시간(첫 슬롯이 멈추는 시각)과 왼쪽부터 하나씩 멈추는 간격.
+	-- 정지 시각 1.00 / 1.38 / 1.76초, 마지막 정지 +RollSettleDelay = settle(결과 문구·효과음), settle +RollResultHold = 롤 연출 종료(전체 2.53초).
+	RollFirstStop = 1.00,
+	RollStagger = 0.38,
+	RollSettleDelay = 0.22,
+	RollResultHold = 0.55,
+	RollPopScale = 1.12, -- 슬롯 바가 이미 RollBarScale 배로 커진 상태에서 얹는 펀치(rollGeometry 는 펑을 포함하지 않는다)
 	-- 롤 글자 릴: 초당 스쳐 가는 칸 수 / 정지 시 Quad Out 감속 시간 / 3번 슬롯 시너지 예고(멈추기 전 맥박 구간) /
 	-- Epic·Mythic 빛줄기 수명(전투 시야를 가리지 않게 슬롯 바 주변에만)
 	RollScrollSpeed = 16,
-	RollDecelTime = 0.3,
+	RollDecelTime = 0.42,
+	-- 2D 기울기 그래프: 슬롯이 하나 잠길 때마다(n = 잠긴 수) 카드 회전 = -RollTiltDeg × n,
+	-- 카드 i 의 y 오프셋 = -(i-1) × RollTiltStepY × n (오른쪽으로 갈수록 계단식으로 올라간다).
+	-- 3번 정지 +RollTiltReturnDelay 뒤 RollTiltReturnTime(Back Out)으로 0 으로 탄성 복귀. 한 단계 이동은 RollTiltStepTime.
+	RollTiltDeg = 4,
+	RollTiltStepY = 8,
+	RollTiltStepTime = 0.14,
+	RollTiltReturnDelay = 0.18,
+	RollTiltReturnTime = 0.32,
+	-- 카드 중심을 잇는 추세선(슬롯 바 뒤)
+	RollTrendThickness = 2,
+	-- 롤 시작 시 슬롯 바 확대(UIScale). 화면 폭을 넘지 않게 Hud 가 상한을 건다(좁은 폰에서는 1에 가까워진다).
+	RollBarScale = 1.55,
+	RollBarScaleTime = 0.2,
+	-- 확대된 바 때문에 결과 배너가 내려갈 때, 확대된 바 아래변에서 띄우는 여유(px). 복귀 오버슈트·아래 이동분을 흡수한다.
+	RollBannerGap = 12,
+	-- 3번 정지 기울기가 위 줄(ROLL 타이머·KO 칩)·상단바·터치 버튼을 침범하지 않게 Hud.rollGeometry 가 y 상승량을 줄이거나(k)
+	-- 모든 카드를 아래로 내릴 수 있는(d) 최대 px. 넓은 화면은 k=1, d=0 이라 스펙 수치 그대로다.
+	RollTiltMaxDrop = 4,
 	-- 예고 맥박: 2번 정지 후 RollTeaseDelay 뒤 첫 맥박, RollTeaseLead/2 간격 두 번, 마지막 맥박 후 RollTeaseLead/2 뒤 3번 정지.
 	-- 1·2번이 같을 때만 3번 정지가 그만큼 늦어진다(Hud.rollSchedule 이 Hud·Fx 공용 계산).
 	RollTeaseLead = 0.34,
@@ -377,15 +398,14 @@ Config.Hud = {
 	OddsMinText = 11, -- 확률 글자 최소 크기
 	MinContrast = 4.5, -- 확률 글자 대비(WCAG)
 	NameMaxLines = 2,
-	-- 롤 확대: 슬롯 바가 RollZoom 배로 커지고(화면 폭 안으로 제한), rollTimer 는 슬롯 바 위로 RollLiftTime 동안 밀려 올라간다
-	RollZoom = 1.55,
-	RollZoomIn = 0.12,
-	RollZoomOut = 0.25,
-	RollZoomHold = 0.25,
-	RollLiftTime = 0.2,
+	-- 롤 확대·기울기는 Config.Fx.RollBarScale / RollTilt* 가 정한다. 상단 칩·ROLL 타이머와 슬롯 바 사이 세로 간격은
+	-- 확대된 바가 기울어 올라가는 높이만큼 확보하되(Hud.tiltReserve) 이 값(px)을 넘기지 않고, 아래 흐름이 모자라면 줄인다.
+	TiltGapMax = 96,
+	SlotMaxY = 0.30, -- 슬롯 바 윗변이 놓일 수 있는 가장 낮은 위치(HUD 높이 비율)
 	-- 행동 버튼 5개: 지름 = 화면 높이 x BtnRatio (최소 BtnMin). 세로 화면은 폭의 BtnPortraitMaxW 를 넘지 않는다.
 	BtnRatio = 0.12,
 	BtnMin = 44,
+	BtnShrinkOk = 0.8, -- 세로 화면에서 슬롯 바 위 간격을 지키려고 버튼을 줄여도 되는 하한(지름 비율)
 	BtnGap = 8,
 	BtnPortraitMaxW = 0.2,
 	JumpReserve = 140, -- 모바일 점프 버튼 자리(우하단 정사각형)
