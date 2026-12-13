@@ -919,18 +919,27 @@ do
 local koAll = Telemetry.list("ko_event")
 local koAnon = #koAll >= 1
 for _, entry in ipairs(koAll) do
-	for _, field in ipairs({ entry.data.killerId, entry.data.victimId }) do
-		local text = tostring(field)
+	for _, name in ipairs({ "killerId", "victimId" }) do
+		local text = tostring(entry.data[name])
 		if text ~= "none" and not text:match("^A%d+$") then
+			koAnon = false
+		end
+		if name == "victimId" and not text:match("^A%d+$") then
 			koAnon = false
 		end
 	end
 end
+local botActor = { id = "B:1", isBot = true }
+local botAlias = Telemetry.anonId(botActor)
 check("E8b ko_event killerId/victimId 에 UserId 없음(별칭 A<n> 또는 none) · 같은 actor 는 같은 별칭",
 	koAnon and Telemetry.anonId(actor1) == Telemetry.anonId(actor1)
 		and Telemetry.anonId(actor1) ~= Telemetry.anonId(actor2)
 		and not tostring(Telemetry.anonId(actor1)):find("1001", 1, true),
 	string.format("ko_events=%d", #koAll))
+check("E8c anonId 방어: nil/{}/비테이블 → none · 봇 별칭 A<n>(P:/B: id 미노출) · 같은 봇 재호출 동일",
+	Telemetry.anonId(nil) == "none" and Telemetry.anonId({}) == "none" and Telemetry.anonId("x") == "none"
+		and botAlias:match("^A%d+$") ~= nil and Telemetry.anonId(botActor) == botAlias
+		and not botAlias:find("B:", 1, true))
 end
 
 -- E9: Step 3 보존 모듈 + Net 원격

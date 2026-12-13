@@ -26,18 +26,22 @@ Telemetry.counts = {}
 
 -- 비식별 별칭: actor.id 는 "P:<UserId>" 라 그대로 로그에 쓰면 UserId 가 새므로,
 -- 서버가 켜진 뒤 처음 본 순서대로 A1, A2 ... 를 붙인다(UserId 로 되돌릴 수 없다).
-local aliases = {}
+local function newAliasTable()
+	return setmetatable({}, { __mode = "k" }) -- actor 가 사라지면 별칭도 같이 회수
+end
+
+local aliases = newAliasTable()
 local aliasCount = 0
 
 function Telemetry.anonId(actor)
-	if not actor or actor.id == nil then
+	if type(actor) ~= "table" or actor.id == nil then
 		return "none"
 	end
-	local alias = aliases[actor.id]
+	local alias = aliases[actor]
 	if not alias then
 		aliasCount = aliasCount + 1
 		alias = "A" .. tostring(aliasCount)
-		aliases[actor.id] = alias
+		aliases[actor] = alias
 	end
 	return alias
 end
@@ -120,7 +124,7 @@ end
 function Telemetry.clear()
 	Telemetry.events = {}
 	Telemetry.counts = {}
-	aliases = {}
+	aliases = newAliasTable()
 	aliasCount = 0
 end
 
