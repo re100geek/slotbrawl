@@ -914,6 +914,25 @@ check("E8 텔레메트리 4종 기록(ffa_join / slot_roll / ult_cast / ko_event
 		and Telemetry.count("ko_event") >= 1 and Telemetry.last("ffa_join").data.userId ~= nil
 		and Telemetry.last("ko_event").data.victimId ~= nil)
 
+-- E8b: ko_event 는 UserId 대신 비식별 별칭(A1, A2 ...)만 기록한다
+do
+local koAll = Telemetry.list("ko_event")
+local koAnon = #koAll >= 1
+for _, entry in ipairs(koAll) do
+	for _, field in ipairs({ entry.data.killerId, entry.data.victimId }) do
+		local text = tostring(field)
+		if text ~= "none" and not text:match("^A%d+$") then
+			koAnon = false
+		end
+	end
+end
+check("E8b ko_event killerId/victimId 에 UserId 없음(별칭 A<n> 또는 none) · 같은 actor 는 같은 별칭",
+	koAnon and Telemetry.anonId(actor1) == Telemetry.anonId(actor1)
+		and Telemetry.anonId(actor1) ~= Telemetry.anonId(actor2)
+		and not tostring(Telemetry.anonId(actor1)):find("1001", 1, true),
+	string.format("ko_events=%d", #koAll))
+end
+
 -- E9: Step 3 보존 모듈 + Net 원격
 local preserved = { "MatchService", "CoinService", "EventService", "SpinService" }
 local preservedOk, preservedDetail = true, ""

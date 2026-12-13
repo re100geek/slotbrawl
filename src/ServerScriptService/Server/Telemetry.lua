@@ -5,7 +5,7 @@
 	  onboarding_spin_time / round1_complete / match3_retained
 	  spin_result_rank / perfect_guard_count / elimination_quit
 
-	개인정보 금지: 식별자는 player.UserId 정수만 쓴다(이름·표시명 기록 금지).
+	개인정보 금지: 이름·표시명 기록 금지. ko_event 는 Telemetry.anonId 별칭만 쓴다(UserId 직접 기록 금지).
 	AnalyticsService 호출은 전부 pcall 로 감싼다 — 헤드리스 하네스·스튜디오에서 없어도 안전하다.
 ]]
 
@@ -23,6 +23,24 @@ Telemetry.EVENTS = {
 
 Telemetry.events = {}
 Telemetry.counts = {}
+
+-- 비식별 별칭: actor.id 는 "P:<UserId>" 라 그대로 로그에 쓰면 UserId 가 새므로,
+-- 서버가 켜진 뒤 처음 본 순서대로 A1, A2 ... 를 붙인다(UserId 로 되돌릴 수 없다).
+local aliases = {}
+local aliasCount = 0
+
+function Telemetry.anonId(actor)
+	if not actor or actor.id == nil then
+		return "none"
+	end
+	local alias = aliases[actor.id]
+	if not alias then
+		aliasCount = aliasCount + 1
+		alias = "A" .. tostring(aliasCount)
+		aliases[actor.id] = alias
+	end
+	return alias
+end
 
 local function fieldText(data)
 	local keys = {}
@@ -102,6 +120,8 @@ end
 function Telemetry.clear()
 	Telemetry.events = {}
 	Telemetry.counts = {}
+	aliases = {}
+	aliasCount = 0
 end
 
 return Telemetry

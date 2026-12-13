@@ -356,8 +356,8 @@ local function onKo(victim, killer, reason)
 	end
 	local kit = killer and SlotService.activeKit(killer) or nil
 	Telemetry.record("ko_event", {
-		killerId = killer and killer.player and killer.player.UserId or 0,
-		victimId = victim.player and victim.player.UserId or 0,
+		killerId = Telemetry.anonId(killer),
+		victimId = Telemetry.anonId(victim),
 		kitId = kit and kit.id or "none",
 		streak = killer and killer.streak or 0,
 		reason = reason,
