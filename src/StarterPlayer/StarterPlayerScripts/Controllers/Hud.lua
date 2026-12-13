@@ -910,6 +910,50 @@ function Hud.layoutCard(card, cardW, cardH, keycaps)
 	card.synergyPill.AnchorPoint = Vector2.new(1, 0.5)
 	card.synergyPill.Position = UDim2.new(1, -8, 0, 0)
 	card.synergyPill.Size = UDim2.fromOffset(32, 18)
+
+	-- 잠금 아이콘(18x18): 시너지 태그 왼쪽, 윗변에 걸침. 히트박스(>=36): 아이콘 가로 중심에 맞춰 아이콘 윗변부터 아래로.
+	local SL = C.SlotLock
+	local iconX = cardW - 8 - 32 - SL.Gap - SL.Icon
+	local iconY = -round(SL.Icon / 2)
+	card.lockIcon.Position = UDim2.fromOffset(iconX, iconY)
+	card.lockIcon.Size = UDim2.fromOffset(SL.Icon, SL.Icon)
+	card.lockHit.Position = UDim2.fromOffset(iconX + round(SL.Icon / 2) - round(SL.Hit / 2), iconY)
+	card.lockHit.Size = UDim2.fromOffset(SL.Hit, SL.Hit)
+end
+
+-- 슬롯 잠금 토글: 18x18 자물쇠 아이콘(그림만) + 그 위에 얹은 36x36 이상 투명 TextButton(실제 누르는 곳).
+-- 아이콘은 카드 윗변에 걸쳐 시너지 태그 왼쪽에, 히트박스는 아이콘 윗변부터 아래로 놓는다(카드 폭 안).
+local function buildLockToggle(face, index)
+	local SL = C.SlotLock
+	local icon = frame(face, { Name = "LockIcon", Size = UDim2.fromOffset(SL.Icon, SL.Icon), BackgroundColor3 = COLORS.paper, ZIndex = 9 })
+	corner(icon, 6)
+	stroke(icon, OUT, COLORS.ink)
+	-- 걸쇠(고리): 잠기면 몸통에 붙고, 풀리면 위로 떠서 오른쪽으로 열린다
+	local shackle = frame(icon, { Name = "Shackle", Size = UDim2.fromOffset(6, 6), BackgroundTransparency = 1, ZIndex = 10 })
+	corner(shackle, 3)
+	stroke(shackle, 2, COLORS.ink)
+	local body = frame(icon, { Name = "LockBody", Size = UDim2.fromOffset(8, 5), Position = UDim2.fromOffset(5, 9), BackgroundColor3 = COLORS.ink, ZIndex = 10 })
+	corner(body, 2)
+
+	local hit = Instance.new("TextButton")
+	hit.Name = "LockHit"
+	hit.Text = ""
+	hit.AutoButtonColor = false
+	hit.BorderSizePixel = 0
+	hit.BackgroundTransparency = 1
+	hit.Active = true
+	hit.Size = UDim2.fromOffset(SL.Hit, SL.Hit)
+	hit.ZIndex = 12
+	hit.Parent = face
+	return { icon = icon, shackle = shackle, body = body, hit = hit, index = index }
+end
+
+-- 잠금 표시: 켜면 금색 면 + 걸쇠가 몸통에 닫힘, 끄면 종이색 면 + 걸쇠가 열림
+function Hud.setLock(card, on)
+	on = on == true
+	card.locked = on
+	card.lockIcon.BackgroundColor3 = on and COLORS.gold or COLORS.paper
+	card.lockShackle.Position = on and UDim2.fromOffset(6, 4) or UDim2.fromOffset(8, 1)
 end
 
 local function buildSlotCard(bar, index, M)
@@ -998,6 +1042,7 @@ local function buildSlotCard(bar, index, M)
 	})
 
 	local keyPill = keycap(face, tostring(index), Hud.SLOT_FRAME_COLORS[index])
+	local lock = buildLockToggle(face, index)
 
 	local scale = Instance.new("UIScale")
 	scale.Scale = 1
@@ -1013,6 +1058,10 @@ local function buildSlotCard(bar, index, M)
 		stroke = faceStroke,
 		band = band,
 		keycap = keyPill,
+		lockIcon = lock.icon,
+		lockShackle = lock.shackle,
+		lockHit = lock.hit,
+		locked = false,
 		scale = scale,
 		reel = reel,
 		name = name,
@@ -1046,6 +1095,7 @@ local function buildSlotCard(bar, index, M)
 		teasePulses = 0,
 	}
 	Hud.layoutCard(card, M.cardW, M.cardH, true)
+	Hud.setLock(card, false)
 	return card
 end
 
@@ -1724,6 +1774,9 @@ function Hud.update(refs, state)
 			card.keycap.Visible = refs.keycapsOn ~= false
 		end
 		setCardActive(card, i == me.activeSlot)
+		if card.locked ~= (me.lockSlot == i) then
+			Hud.setLock(card, me.lockSlot == i)
+		end
 
 		local kit = kitId and KitTable.get(kitId) or nil
 		local remain = me.skillCd and me.skillCd[i] or 0

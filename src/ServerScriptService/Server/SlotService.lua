@@ -81,6 +81,24 @@ end
 -- 한 전투원의 3슬롯을 새로 추첨한다(결과만 만들고 적용은 호출자가 정한다).
 local function drawResult(actor, reason)
 	local slots, rarities, pityTriggered, hasEpicPlus = KitTable.rollSlots(actor.pityRolls, SlotService.rng)
+	-- 잠긴 1칸은 이번 롤 결과를 버리고 지금 키트·등급을 그대로 쓴다. 잠금은 롤 한 번에 소모된다.
+	local lockIndex = actor.lockSlot
+	actor.lockSlot = nil
+	local lockedKept = false
+	if lockIndex and actor.slots and actor.slots[lockIndex] and actor.slotRarities[lockIndex] then
+		slots[lockIndex] = actor.slots[lockIndex]
+		rarities[lockIndex] = actor.slotRarities[lockIndex]
+		lockedKept = true
+		if lockIndex == Config.SlotRoll.SlotCount then
+			pityTriggered = false -- 천장 슬롯을 덮어썼으니 천장은 소모되지 않는다
+		end
+		hasEpicPlus = false
+		for _, rarityId in ipairs(rarities) do
+			if KitTable.isEpicPlus(rarityId) then
+				hasEpicPlus = true
+			end
+		end
+	end
 	if hasEpicPlus then
 		actor.pityRolls = 0
 	else
@@ -94,6 +112,7 @@ local function drawResult(actor, reason)
 		rarities = table.concat(rarities, ","),
 		synergy = synergy.kind or "none",
 		pityTriggered = pityTriggered,
+		lockKept = lockedKept and lockIndex or 0,
 		reason = reason or "tick",
 	}, actor.player)
 	return { slots = slots, rarities = rarities, synergy = synergy, pityTriggered = pityTriggered }
@@ -201,6 +220,32 @@ function SlotService.switchSlot(actor, index)
 	actor.activeSlot = index
 	actor.slotSwapReadyAt = now + Config.SlotRoll.SwapCooldown
 	return true
+end
+
+-- 슬롯 잠금 토글: 카드 1칸을 다음 자동 롤에서 유지한다. 다른 칸을 누르면 잠금이 그 칸으로 옮겨 간다(항상 최대 1칸).
+-- 반환: ok, "on" | "off" | 거부 사유. 컷씬·스턴 중에도 허용한다(롤 전에 미리 걸어 두는 용도).
+function SlotService.toggleLock(actor, index)
+	index = tonumber(index)
+	if not index or index ~= math.floor(index) or index < 1 or index > Config.SlotRoll.SlotCount then
+		return false, "bad_slot"
+	end
+	if not actor.alive then
+		return false, "dead"
+	end
+	if not actor.slots or not actor.slots[index] then
+		return false, "empty"
+	end
+	local now = Roster.now()
+	if now < (actor.lockReadyAt or 0) then
+		return false, "cooldown"
+	end
+	actor.lockReadyAt = now + Config.SlotRoll.LockCooldown
+	if actor.lockSlot == index then
+		actor.lockSlot = nil
+		return true, "off"
+	end
+	actor.lockSlot = index
+	return true, "on"
 end
 
 function SlotService.skillRemaining(actor, slot)

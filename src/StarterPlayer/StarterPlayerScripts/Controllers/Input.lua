@@ -322,9 +322,28 @@ function Input.new(refs, actionRemote, getMoveDirection)
 	bindHold(rawButton(refs.ultButton), ult, nil)
 	bindHold(rawButton(refs.guardButton), guardOn, guardOff)
 	bindHold(rawButton(refs.dashButton), dash, nil)
+	-- 잠금 히트박스 안에서 시작한 눌림은 슬롯 전환으로 넘기지 않는다(자식 버튼이 입력을 먹지 못하는 경우 대비)
+	local function inLockHit(card, input)
+		local hit = card and card.lockHit
+		local pos = input and input.Position
+		if not hit or not pos then
+			return false
+		end
+		local p, s = hit.AbsolutePosition, hit.AbsoluteSize
+		return pos.X >= p.X and pos.X <= p.X + s.X and pos.Y >= p.Y and pos.Y <= p.Y + s.Y
+	end
 	for index = 1, 3 do
-		bindHold(refs["slotBtn" .. index], function()
-			slot(index)
+		local card = refs.slotCards and refs.slotCards[index]
+		local button = refs["slotBtn" .. index]
+		if button then
+			button.InputBegan:Connect(function(input)
+				if isPress(input) and not state.paused and not inLockHit(card, input) then
+					slot(index)
+				end
+			end)
+		end
+		bindHold(card and card.lockHit, function()
+			send("lock", index)
 		end, nil)
 	end
 

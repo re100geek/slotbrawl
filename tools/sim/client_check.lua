@@ -2877,6 +2877,142 @@ end)()
 	end
 	check("S30 setKeycaps: 긴 키 이름에서도 키캡 폭 <= 버튼 지름 D · 카드 폭의 절반", capW, capWDetail)
 
+	-- S31: 슬롯 잠금 토글 — 보이는 아이콘은 18x18, 누르는 투명 TextButton 은 >= 36x36 으로 분리.
+	-- 390px 폭 포함 모든 화면에서 아이콘이 카드 안 다른 요소와 겹치지 않고, 히트박스끼리·다른 카드 내용과도 겹치지 않는다.
+	local SL = Config.Hud.SlotLock
+	local function lockBoxes(vp)
+		setVp(vp)
+		local out = {}
+		for i, c in ipairs(gui.slotCards) do
+			local card = rectOf(c.button)
+			local parts = { reel = c.reel, skill = c.skill, rarity = c.rarity, odds = c.odds, codePill = c.codePill, synergyPill = c.synergyPill }
+			if c.keycap.Visible then
+				parts.keycap = c.keycap
+			end
+			local boxes = {}
+			for name, inst in pairs(parts) do
+				boxes[name] = rectOf(inst)
+			end
+			out[i] = { card = card, icon = rectOf(c.lockIcon), hit = rectOf(c.lockHit), parts = boxes, c = c }
+		end
+		return out
+	end
+	local lockOk, lockDetail, lockN = true, "", 0
+	local function lockFail(vp, i, why)
+		if lockOk then
+			lockDetail = string.format("%s 카드%d %s", vp.name, i, why)
+		end
+		lockOk = false
+	end
+	for _, vp in ipairs(S_WIDE) do
+		local boxes = lockBoxes(vp)
+		for i, b in ipairs(boxes) do
+			lockN = lockN + 1
+			if math.abs(b.icon.w - SL.Icon) > 0.01 or math.abs(b.icon.h - SL.Icon) > 0.01 then
+				lockFail(vp, i, string.format("아이콘 %.1fx%.1f != %dx%d", b.icon.w, b.icon.h, SL.Icon, SL.Icon))
+			end
+			if b.hit.w < SL.MinHit - 0.01 or b.hit.h < SL.MinHit - 0.01 then
+				lockFail(vp, i, string.format("히트박스 %.1fx%.1f < %d", b.hit.w, b.hit.h, SL.MinHit))
+			end
+			if not (b.c.lockHit.ClassName == "TextButton" and b.c.lockHit.BackgroundTransparency == 1 and b.c.lockHit.Text == "") then
+				lockFail(vp, i, "히트박스가 투명 TextButton 이 아님")
+			end
+			-- 아이콘은 히트박스 안에서 가로 중앙
+			if b.icon.x < b.hit.x - 0.5 or b.icon.x + b.icon.w > b.hit.x + b.hit.w + 0.5 or b.icon.y < b.hit.y - 0.5
+				or b.icon.y + b.icon.h > b.hit.y + b.hit.h + 0.5 then
+				lockFail(vp, i, "아이콘이 히트박스 밖")
+			end
+			-- 아이콘 ↔ 카드 안 다른 요소 겹침 0
+			for name, r in pairs(b.parts) do
+				if r and overlap(b.icon, r) then
+					lockFail(vp, i, "아이콘이 " .. name .. " 와 겹침")
+				end
+			end
+			-- 히트박스는 카드 폭 안, 윗변 위로는 태그 돌출(CardTagLift) 이하만
+			if b.hit.x < b.card.x - 0.5 or b.hit.x + b.hit.w > b.card.x + b.card.w + 0.5 then
+				lockFail(vp, i, "히트박스가 카드 폭을 벗어남")
+			end
+			if b.card.y - b.hit.y > Config.Hud.CardTagLift + 0.5 then
+				lockFail(vp, i, "히트박스가 윗변 위로 너무 돌출")
+			end
+			if not inside(b.hit, { x = 0, y = vp.inset, w = vp.w, h = vp.h - vp.inset }) then
+				lockFail(vp, i, "히트박스가 화면 밖")
+			end
+			-- 히트박스 ↔ 다른 카드의 내용·히트박스 겹침 0
+			for j, o in ipairs(boxes) do
+				if j ~= i then
+					if overlap(b.hit, o.hit) then
+						lockFail(vp, i, "히트박스가 카드" .. j .. " 히트박스와 겹침")
+					end
+					for name, r in pairs(o.parts) do
+						if r and overlap(b.hit, r) then
+							lockFail(vp, i, "히트박스가 카드" .. j .. " " .. name .. " 침범")
+						end
+					end
+				end
+			end
+		end
+	end
+	check(string.format("S31 슬롯 잠금: 14개 화면 + 360x844 — 아이콘 %dx%d · 히트박스 >= %dx%d 투명 TextButton · 아이콘이 카드 안 요소와 겹침 0 · 히트박스 카드 간 겹침 0",
+		SL.Icon, SL.Icon, SL.MinHit, SL.MinHit), lockOk and lockN >= 3 * 14, lockDetail .. " n=" .. lockN)
+
+	-- S31a: 390px 폭(모바일 세로) 기준 수치 고정 — 카드 128x72, 히트박스 정확히 36x36, 아이콘 18x18
+	local b390 = lockBoxes({ name = "390x844 모바일 세로", w = 390, h = 844, inset = 44, touch = true })
+	local fixedOk, fixedDetail = true, ""
+	for i, b in ipairs(b390) do
+		if math.abs(b.hit.w - 36) > 0.01 or math.abs(b.hit.h - 36) > 0.01 or math.abs(b.icon.w - 18) > 0.01 or b.card.w > 390 then
+			fixedOk = false
+			fixedDetail = string.format("카드%d hit=%.1fx%.1f icon=%.1fx%.1f card.w=%.1f", i, b.hit.w, b.hit.h, b.icon.w, b.icon.w, b.card.w)
+		end
+	end
+	check("S31a 390px 폭: 카드 3장 모두 히트박스 36x36 · 아이콘 18x18 · 카드가 화면 폭 안", fixedOk and #b390 == 3, fixedDetail)
+
+	-- S31b: 잠금 표시 — 서버 상태(me.lockSlot)를 따라 한 칸만 켜지고, 롤로 해제되면 모두 꺼진다
+	setVp({ w = 390, h = 844, inset = 44, touch = true })
+	local meBase = { alive = true, hp = 100, maxHp = 100, ultGauge = 0, ko = 0, streak = 0, rank = 1,
+		slots = { "elastic_brawler", "nitro_striker", "infinite_void" }, activeSlot = 1, skillCd = { 0, 0, 0 }, synergy = {} }
+	local function lockState(slot)
+		local me = {}
+		for k, v in pairs(meBase) do
+			me[k] = v
+		end
+		me.lockSlot = slot
+		Hud.update(gui, { mode = "ffa", rollIn = 20, count = 8, board = {}, me = me })
+		local on = {}
+		for i, c in ipairs(gui.slotCards) do
+			on[i] = c.locked == true and colorEq(c.lockIcon.BackgroundColor3, Hud.SLOT_FRAME_COLORS[3]) and 1 or (c.locked == true and 9 or 0)
+		end
+		return table.concat(on, "")
+	end
+	local lockedTwo = lockState(2)
+	local lockedNone = lockState(nil)
+	local lockedThree = lockState(3)
+	check("S31b 잠금 표시: lockSlot=2 → 2번만 금색 · nil → 전부 꺼짐 · 3 → 3번만", lockedTwo == "010" and lockedNone == "000" and lockedThree == "001",
+		lockedTwo .. "/" .. lockedNone .. "/" .. lockedThree)
+	lockState(nil)
+
+	-- S31c: 입력 — 잠금 버튼은 Action "lock"+슬롯 번호를 보내고, 히트박스 안 눌림은 슬롯 전환으로 새지 않는다
+	local rects = {}
+	for i, c in ipairs(gui.slotCards) do
+		rects[i] = rectOf(c.lockHit)
+		local r = rects[i]
+		c.lockHit.AbsolutePosition = Vector2.new(r.x, r.y)
+		c.lockHit.AbsoluteSize = Vector2.new(r.w, r.h)
+	end
+	local n0 = #sent
+	local MB1 = Enum.UserInputType.MouseButton1
+	gui.slotCards[3].lockHit.InputBegan:Fire({ UserInputType = MB1 })
+	local inHit = Vector2.new(rects[2].x + rects[2].w / 2, rects[2].y + rects[2].h / 2)
+	gui.slotBtn2.InputBegan:Fire({ UserInputType = MB1, Position = inHit })
+	local outHit = Vector2.new(rects[2].x + rects[2].w / 2, rects[2].y + rects[2].h + 20)
+	gui.slotBtn2.InputBegan:Fire({ UserInputType = MB1, Position = outHit })
+	local added = {}
+	for k = n0 + 1, #sent do
+		added[#added + 1] = tostring(sent[k]) .. ":" .. tostring(payloads[k])
+	end
+	check("S31c 입력: 잠금 누름 → lock:3 · 히트박스 안 눌림은 slot 으로 새지 않음 · 카드 본문 눌림 → slot:2",
+		table.concat(added, ",") == "lock:3,slot:2", table.concat(added, ","))
+
 	setVp({ w = 390, h = 844, inset = baseInset, touch = true })
 	G.GUI_INSET = baseInset
 end)()

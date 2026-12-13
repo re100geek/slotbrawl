@@ -99,6 +99,8 @@ local function ffaFields()
 		synergy = { kind = nil, kitId = nil },
 		skillReadyAt = { 0, 0, 0 },
 		slotSwapReadyAt = 0,
+		lockSlot = nil, -- 다음 자동 롤에서 유지할 슬롯 번호(롤 한 번에 해제)
+		lockReadyAt = 0,
 		cutsceneUntil = 0,
 		castUntil = 0,
 		respawnAt = 0,
@@ -518,6 +520,7 @@ function Roster.ffaSnapshot(viewer, ranking)
 			streak = me.streak,
 			slots = me.slots,
 			activeSlot = me.activeSlot,
+			lockSlot = me.lockSlot,
 			skillCd = cds,
 			synergy = me.synergy,
 			inCutscene = now < me.cutsceneUntil,
