@@ -1,75 +1,61 @@
 # AGENTS.md
 
-Working agreement for anyone (including AI coding agents) touching this repo.
+SLOTBRAWL 저장소에서 일하는 모든 사람(AI 포함)의 공통 규칙. `CLAUDE.md`(구현)와 `GEMINI.md`(채점)는 이 파일을 가리키는 짧은 진입점이고, 어긋나면 이 파일이 이긴다.
 
-## Ground rules
+## 1. 절대 규칙
+- **서버 권위**: 코인·피해·스핀 결과·탈락은 서버(`CombatService`, `SpinService`, `CoinService`, `MatchService`)만 결정한다. 클라이언트는 연출·예측만 하고, 클라가 보낸 값을 결과로 믿지 않는다.
+- **밸런스 수치**는 `src/ReplicatedStorage/Shared/Config.lua`, 심볼 정의·가중치는 `SpinTable.lua`에만 둔다.
+- **`roblox-game/`는 다른 게임이다. 손대지 않는다.**
+- **개인정보 금지**(공개 저장소): 실명·학교·주소·전화·계정·초대 링크를 코드·주석·문서·예시 문자열에 넣지 않는다. 예시는 `Player1`, `서울고등학교`.
+- **`.env.local`**(Open Cloud 키)은 출력·커밋하지 않는다.
+- 한 카드 = 한 가지 일. 로직 수정과 아트 개편을 한 카드에 섞지 않는다.
 
-1. **Never edit `roblox-game/`.** That is a separate live game. This project is
-   self-contained under `slotbrawl/`.
-2. Keep every balance number in `src/ReplicatedStorage/Shared/Config.lua`.
-   Symbol definitions and weights live in `SpinTable.lua`.
-3. The server owns all verdicts. Clients may predict visuals only; never let a
-   client decide coins, hits, spin results or eliminations.
-4. No personal data in code, comments, docs or sample strings (names, school,
-   addresses). Use neutral example names.
-5. `.env.local` holds the Open Cloud key and is git-ignored. Never print it.
-
-## Before you push
-
+## 2. 검사 4종 — 하나라도 실패하면 머지 금지
 ```bash
-python3 tools/check_lua.py        # parse all Luau files
-python3 tools/sim/run.py          # server behaviour (97 checks)
-python3 tools/sim/run_client.py   # HUD layout + Fx/Cutscene (356 checks)
-python3 tools/build_rbxlx.py      # Rojo build + byte comparison
+python tools/check_lua.py        # 모든 Luau 문법
+python tools/sim/run.py          # 서버 동작 시나리오
+python tools/sim/run_client.py   # HUD 배치·OBB 겹침·Fx/Cutscene
+python tools/build_rbxlx.py      # Rojo 빌드 + 스크립트 바이트 대조
 ```
+- 판정은 출력의 `N / N`이 전부 통과인지로 한다. **검사 수를 줄이지 않는다** — 이전 `main`보다 총 수가 적으면 검사가 삭제된 것이므로 리뷰에서 지적한다.
+- 새 동작을 넣으면 `tools/sim/` 시나리오도 같은 카드에서 추가한다.
+- 해석기는 기기 것을 쓴다: Windows 노트북은 `python`, macOS/Linux는 `python3`.
+- 퍼블리시는 `docs/PUBLISH.md` 순서대로, Open Cloud API에서 리비전 확인까지.
 
-All four must pass. Then publish per `docs/PUBLISH.md` and confirm the revision
-on the Open Cloud API before reporting success.
+## 3. 머지 게이트 — 바뀐 파일 경로로 자동 분류
+`git diff --name-only`로 판단한다. 카드 제목이 아니라 파일이 기준이고, 애매하면 **엄격한 쪽(게이트 B)**이 이긴다.
 
-## Code layout
+| 게이트 | 해당 파일 | 통과 조건 |
+| --- | --- | --- |
+| **A · 로직/UI** | 위 B 목록이 아닌 나머지 전부 — `Main.server.lua`, 서버 서비스(`MatchService`·`CombatService`·`CoinService`·`SpinService`·`SlotService`·`EventService`·`FfaService`·`BotService`·`Roster`·`Net`), `Config/Kit/SpinTable`, `Controllers/Hud`·`Reels`·`Input`, `ClientMain`, `tools/` | 검사 4종 (OBB 겹침 `S24` 포함), 카드 PR에 OBB 결과 기재 |
+| **B · 아트/VFX** | `Controllers/Fx.lua`, `Controllers/Cutscene.lua`, `Server/ArenaBuilder.lua`, `Assets`/에셋 ID(`rbxassetid://`·메시·텍스처·사운드), `Lighting`/`Sky`/`Atmosphere`, `docs/art-bible.md` | 검사 4종 **+** `docs/art-bible.md` 수치 준수 + Studio 스샷 3장(고정 카메라, 기준 vs 결과) + 합성 유사도 **0.90점 이상** |
 
-- `src/ServerScriptService/Main.server.lua` — boot only (arena, remotes, players, heartbeat).
-- `src/ServerScriptService/Server/*.lua` — one service per concern:
-  `MatchService` (phases), `CombatService`, `CoinService`, `SpinService`,
-  `EventService`, `BotService`, `Roster` (state), `ArenaBuilder`, `Net`.
-- `src/ReplicatedStorage/Shared/*` — config + tables shared by both sides.
-- `src/StarterPlayer/StarterPlayerScripts/` — `ClientMain.client.lua` and
-  `Controllers/` (Hud, Input, Reels, Fx).
+- 결과가 보이게 바뀌는 `Config.lua` 수정(색·밝기·사운드 ID)도 게이트 B다. HUD 배치·글자만 바뀌면 A다.
+- 유사도 = `0.35*실루엣 + 0.25*비율 + 0.25*색(ΔE) + 0.15*질감`.
+- 아트 바이블 수치는 상한이다. 바꾸려면 같은 카드에서 `docs/art-bible.md`를 고치고 이유를 적는다.
+- 게이트 실패는 **같은 카드 안에서** 고친다. 다음 카드로 넘기거나 스스로 면제하지 않는다.
 
-Module requires use `script.Parent` so the tree works both in Roblox and in the
-headless harness.
+## 4. 15키트는 5개씩 3웨이브
+- 15개를 한 번에 구현하지 않는다. 웨이브 1(5키트) → 웨이브 2(5키트) → 웨이브 3(5키트).
+- 각 웨이브는 위 게이트를 통과해 `main`에 머지된 뒤 다음 웨이브를 시작한다.
+- 그 웨이브의 실패는 그 웨이브 안에서 고친다.
 
-## Testing notes
+## 5. 역할 분리 — 만드는 AI ≠ 채점하는 AI
+- **구현 = Claude Code**(`New worktree`): 카드 구현 → 검사 4종 → 커밋 → 브랜치 인계. **자기 점수·"잘 됐다" 판정 금지.**
+- **채점 = Gemini**(새 스레드, 기본 `Gemini 4 Neon`): 커밋을 직접 읽고(`git show`, `git diff main...<branch>`) 검사 4종을 직접 실행. **코드 수정 금지.**
+- **GO 기준 = 80점 이상 · Critical 0 · Major 0.** Minor는 같은 카드에서 고치거나 `TODO.md`에 적는다.
+- **푸시·`main` 머지**는 GO 판정 또는 사용자 명시 승인 뒤에만. force-push, `main` 직접 커밋 금지.
+- 한 모델이 만들고 채점까지 하면 PR 맨 위에 그 사실을 적고, 점수는 참고용으로만 본다.
 
-- The harness (`tools/sim/`) runs the real server modules under a small Roblox
-  mock. `MatchService.update(dt)` is called directly; the mock does not fire
-  `RunService.Heartbeat`.
-- Advance time with `GAME.step(seconds)`; `os.clock()` is virtualised.
-- Character spawn uses a 0.15s delayed teleport, so step past it before placing
-  a player with `hrp.CFrame`.
+## 6. 보고는 쉬운 한국어로
+- 바뀐 점은 함수 이름이 아니라 사용자가 보는 before → after.
+- 고른 방식·버린 대안·그 이유를 비전공자도 이해하게 풀어 쓴다.
+- 검사 숫자는 출력 그대로, 확인하지 못한 것은 "확인 못 함"으로 적는다.
+- 수동 단계(Studio 촬영, 퍼블리시, 실기기 테스트)는 번호를 붙인다. 처음 나오는 용어는 한 줄로 풀어 쓴다.
 
-## Style
-
-- Tabs, Luau without type annotations (the harness parser is Lua 5.1 based).
-- Guard every `pcall`-able Roblox call that touches instances that may vanish.
-- Comment the *why* for balance decisions, not the obvious lines.
-
-## Art / design / VFX merge gate
-
-Applies to every card that changes art, design or VFX. Read
-[`docs/art-bible.md`](docs/art-bible.md) first; it is the spec.
-
-1. **Start of work.** Every new worktree reads `docs/art-bible.md` before
-   touching anything and follows it. Do not start from memory of an older copy.
-2. **90% similarity gate.** `main` merge is blocked unless the card has both:
-   - a composite score **>= 0.90**, measured on captures from the fixed-camera,
-     fixed-lighting test map, as
-     `0.35 * silhouette + 0.25 * proportion + 0.25 * color(DeltaE) + 0.15 * texture`
-     (each term normalised to 0..1, DeltaE inverted so 1 = identical);
-   - **3 Studio screenshots** attached to the PR / handoff (same camera,
-     reference vs. result).
-3. **15 kits, 3 waves.** Never implement all 15 kits at once.
-   Wave 1 (5 kits) -> wave 2 (5 kits) -> wave 3 (5 kits). Each wave passes the
-   gate above and is merged on its own before the next wave starts.
-4. A gate failure is fixed in the same wave. It is not carried into the next
-   wave and it is not waived by the author.
+## 7. 구조 (게이트 분류용)
+- `src/ServerScriptService/Server/*` — 서비스 1개당 파일 1개, `Main.server.lua`는 부팅만.
+- `src/ReplicatedStorage/Shared/*` — 양쪽이 같이 쓰는 설정·테이블.
+- `src/StarterPlayer/StarterPlayerScripts/` — `ClientMain.client.lua` + `Controllers/`.
+- 모듈 require는 `script.Parent` 기준. 들여쓰기 탭, 타입 표기 없는 Luau(하네스 파서가 Lua 5.1 기반).
+- 사라질 수 있는 인스턴스를 만지는 Roblox 호출은 `pcall`로 감싼다.
