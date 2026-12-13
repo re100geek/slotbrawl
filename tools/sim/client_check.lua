@@ -2897,6 +2897,9 @@ end)()
 		end
 		return out
 	end
+	local function strictOverlap(a, b)
+		return a.x < b.x + b.w - 0.001 and b.x < a.x + a.w - 0.001 and a.y < b.y + b.h - 0.001 and b.y < a.y + a.h - 0.001
+	end
 	local lockOk, lockDetail, lockN = true, "", 0
 	local function lockFail(vp, i, why)
 		if lockOk then
@@ -2938,9 +2941,16 @@ end)()
 			if not inside(b.hit, { x = 0, y = vp.inset, w = vp.w, h = vp.h - vp.inset }) then
 				lockFail(vp, i, "히트박스가 화면 밖")
 			end
+			-- 윗변 위 돌출은 줄 간격(CardGap) 이하: 2+1 세로 폰에서 3번 카드가 윗줄 카드 본체를 1px 도 침범하지 않는다
+			if b.card.y - b.icon.y > Config.Hud.CardGap + 0.001 or b.card.y - b.hit.y > Config.Hud.CardGap + 0.001 then
+				lockFail(vp, i, "돌출이 CardGap 초과")
+			end
 			-- 히트박스 ↔ 다른 카드의 내용·히트박스 겹침 0
 			for j, o in ipairs(boxes) do
 				if j ~= i then
+					if strictOverlap(b.icon, o.card) or strictOverlap(b.hit, o.card) then
+						lockFail(vp, i, "아이콘/히트박스가 카드" .. j .. " 본체(전체 사각형)를 침범")
+					end
 					if overlap(b.hit, o.hit) then
 						lockFail(vp, i, "히트박스가 카드" .. j .. " 히트박스와 겹침")
 					end
@@ -2993,11 +3003,14 @@ end)()
 
 	-- S31c: 입력 — 잠금 버튼은 Action "lock"+슬롯 번호를 보내고, 히트박스 안 눌림은 슬롯 전환으로 새지 않는다
 	local rects = {}
+	local function syncAbs(c)
+		local r = rectOf(c.button)
+		c.button.AbsolutePosition = Vector2.new(r.x, r.y)
+		c.button.AbsoluteSize = Vector2.new(r.w, r.h)
+	end
 	for i, c in ipairs(gui.slotCards) do
 		rects[i] = rectOf(c.lockHit)
-		local r = rects[i]
-		c.lockHit.AbsolutePosition = Vector2.new(r.x, r.y)
-		c.lockHit.AbsoluteSize = Vector2.new(r.w, r.h)
+		syncAbs(c)
 	end
 	local n0 = #sent
 	local MB1 = Enum.UserInputType.MouseButton1
@@ -3012,6 +3025,169 @@ end)()
 	end
 	check("S31c 입력: 잠금 누름 → lock:3 · 히트박스 안 눌림은 slot 으로 새지 않음 · 카드 본문 눌림 → slot:2",
 		table.concat(added, ",") == "lock:3,slot:2", table.concat(added, ","))
+	-- 카드 전체 눌림(pressDepth): 히트박스를 눌러도 face 가 내려가지 않고, 본문을 누르면 내려간다
+	local c2 = gui.slotCards[2]
+	c2.button.InputEnded:Fire({ UserInputType = MB1 }) -- S31c 의 본문 눌림 해제
+	c2.button.InputBegan:Fire({ UserInputType = MB1, Position = inHit })
+	local faceDownOnHit = c2.face.Position.Y.Offset ~= 0
+	c2.button.InputEnded:Fire({ UserInputType = MB1 })
+	c2.button.InputBegan:Fire({ UserInputType = MB1, Position = outHit })
+	local faceDownOnBody = c2.face.Position.Y.Offset ~= 0
+	c2.button.InputEnded:Fire({ UserInputType = MB1 })
+	check("S31d 잠금 히트박스를 눌러도 카드 전체(pressDepth)는 같이 눌려 내려가지 않는다 · 본문은 눌림", faceDownOnHit == false and faceDownOnBody == true,
+		tostring(faceDownOnHit) .. "/" .. tostring(faceDownOnBody))
+
+	-- S31e: 롤 중(확대 + 회전 -4~-12°) — 잠금 아이콘·히트박스가 카드와 함께 돌며 다른 카드 본체(회전 사각형)·화면·상단바·HUD 와 겹치지 않는다.
+	--       롤 시작 즉시 자물쇠 소거(유지된 칸만 잠긴 아이콘) · 정지 뒤 복귀 · 회전한 히트박스를 pointInLock 이 정확히 판정한다.
+	local lockPayload = { slots = { "elastic_brawler", "nitro_striker", "thunder_flash" },
+		rarities = { KitTable.get("elastic_brawler").rarity, KitTable.get("nitro_striker").rarity, KitTable.get("thunder_flash").rarity },
+		synergy = { kind = "none" }, lockKept = 3 }
+	local lockSched = Hud.rollSchedule(lockPayload.slots)
+	local function obbOfCard(c)
+		local r, u = rectOf(c.button), c.scale.Scale
+		return { cx = r.x + r.w / 2, cy = r.y + r.h / 2, w = r.w / u, h = r.h / u, rot = c.button.Rotation }
+	end
+	local function obbOfPart(c, part)
+		-- 목(mock)은 회전을 반영하지 않으므로: 카드 중심에서 부품 중심까지의 (미회전) 오프셋을 카드 회전만큼 돌려 놓는다
+		local r, u = rectOf(c.button), c.scale.Scale
+		local pr = rectOf(part)
+		local th = math.rad(c.button.Rotation)
+		local ox, oy = ((pr.x + pr.w / 2) - (r.x + r.w / 2)) / u, ((pr.y + pr.h / 2) - (r.y + r.h / 2)) / u
+		local cx, cy = r.x + r.w / 2, r.y + r.h / 2
+		return { cx = cx + (ox * math.cos(th) - oy * math.sin(th)) * u, cy = cy + (ox * math.sin(th) + oy * math.cos(th)) * u,
+			w = pr.w / u * u, h = pr.h / u * u, rot = c.button.Rotation }
+	end
+	local rollLockOk, rollLockDetail, rollLockN, maxTilt = true, "", 0, 0
+	local function rlFail(vp, t, why)
+		if rollLockOk then
+			rollLockDetail = string.format("%s t=%.2f %s", vp.name, t, why)
+		end
+		rollLockOk = false
+	end
+	local startOk, startDetail = true, ""
+	for _, vp in ipairs(S_WIDE) do
+		setVp(vp)
+		Hud.cancelRoll(gui)
+		-- 롤 전: 카드 2번이 잠긴 상태
+		Hud.update(gui, { mode = "ffa", rollIn = 20, count = 8, board = {}, me = (function()
+			local me = {}
+			for k, v in pairs(meBase) do
+				me[k] = v
+			end
+			me.lockSlot = 2
+			return me
+		end)() })
+		local M = gui.metrics
+		local fixed = {}
+		for _, key in ipairs({ "statusPanel", "koChip", "rollTimer" }) do
+			fixed[#fixed + 1] = rectOf(gui[key])
+		end
+		for _, key in ipairs(BUTTONS) do
+			fixed[#fixed + 1] = rectOf(gui[key].button)
+		end
+		local t0 = GAME.clock()
+		Hud.playRoll(gui, lockPayload)
+		-- 롤 시작 즉시: 아이콘 소거(유지된 3번만 잠금 아이콘 · 모든 히트박스 꺼짐) — 이전 잠금(2번)의 잔상 0
+		for i, c in ipairs(gui.slotCards) do
+			local wantIcon = (i == 3)
+			if c.lockIcon.Visible ~= wantIcon or c.lockHit.Visible ~= false or (i == 3 and c.locked ~= true) or (i ~= 3 and c.lockKept == true) then
+				startOk = false
+				startDetail = string.format("%s 카드%d icon=%s hit=%s locked=%s", vp.name, i, tostring(c.lockIcon.Visible), tostring(c.lockHit.Visible), tostring(c.locked))
+			end
+		end
+		for _ = 1, math.floor((lockSched.total + 0.3) / 0.05) do
+			GAME.step(0.05)
+			local t = GAME.clock() - t0
+			local cards = {}
+			for i, c in ipairs(gui.slotCards) do
+				cards[i] = obbOfCard(c)
+				maxTilt = math.max(maxTilt, math.abs(c.button.Rotation))
+			end
+			for i, c in ipairs(gui.slotCards) do
+				for _, part in ipairs({ c.lockIcon, c.lockHit }) do
+					rollLockN = rollLockN + 1
+					local box = obbOfPart(c, part)
+					for j = 1, #cards do
+						if j ~= i and Hud.obbGap(box, cards[j]) < -0.01 then
+							rlFail(vp, t, string.format("카드%d %s 가 카드%d 본체와 겹침(gap=%.2f rot=%.1f)", i, part.Name, j, Hud.obbGap(box, cards[j]), c.button.Rotation))
+						end
+					end
+					local ex = (box.w / 2) * (math.abs(math.cos(math.rad(box.rot))) + math.abs(math.sin(math.rad(box.rot))))
+					if box.cx - ex < -0.01 or box.cx + ex > vp.w + 0.01 or box.cy - ex < vp.inset - 0.01 then
+						rlFail(vp, t, string.format("카드%d %s 가 화면/상단바 밖", i, part.Name))
+					end
+					local ab = { x = box.cx - ex, y = box.cy - ex, w = ex * 2, h = ex * 2 }
+					for k, fr in ipairs(fixed) do
+						if fr and overlap(ab, fr) and not (k == 3 and i ~= 3) and gui.slotScale.Scale > 1.0001 then
+							rlFail(vp, t, string.format("카드%d %s 가 고정 HUD(%d)를 침범", i, part.Name, k))
+						end
+					end
+				end
+			end
+		end
+		GAME.step(2.0)
+		Hud.cancelRoll(gui)
+	end
+	check(string.format("S31e 롤 중(확대·회전 최대 %.0f°) 잠금 아이콘·히트박스: 회전 사각형 기준 다른 카드 본체 겹침 0 · 화면/상단바/HUD 침범 0 (15개 화면, 샘플 %d)", maxTilt, rollLockN),
+		rollLockOk and maxTilt >= 11.5 and rollLockN > 2000, rollLockDetail .. string.format(" maxTilt=%.1f n=%d", maxTilt, rollLockN))
+	check("S31f 롤 시작 즉시 자물쇠 소거: 이전 잠금 잔상 0 · 모든 히트박스 꺼짐 · 서버가 유지한 칸(lockKept)만 잠긴 아이콘", startOk, startDetail)
+
+	-- S31g: 롤 끝난 뒤: 아이콘·히트박스 복귀(서버 lockSlot 없음 → 전부 열림)
+	setVp({ w = 390, h = 844, inset = 44, touch = true })
+	Hud.cancelRoll(gui)
+	Hud.playRoll(gui, lockPayload)
+	GAME.step(lockSched.total + 0.5)
+	local me0 = {}
+	for k, v in pairs(meBase) do
+		me0[k] = v
+	end
+	Hud.update(gui, { mode = "ffa", rollIn = 20, count = 8, board = {}, me = me0 })
+	local backOk = true
+	for _, c in ipairs(gui.slotCards) do
+		backOk = backOk and c.lockIcon.Visible == true and c.lockHit.Visible == true and c.locked == false and c.lockKept == nil
+	end
+	check("S31g 롤 종료 뒤 자물쇠 복귀: 아이콘·히트박스 표시 · 전부 열림 · lockKept 해제", backOk)
+
+	-- S31h: 회전한 카드(-4°…-12°)에서 pointInLock 이 회전·돌출을 반영: 히트박스의 회전된 모서리 안쪽은 true, 바깥 3px 은 false
+	Hud.cancelRoll(gui)
+	Hud.playRoll(gui, { slots = lockPayload.slots, rarities = lockPayload.rarities, synergy = { kind = "none" } })
+	local rotSeen, rotOk, rotDetail = 0, true, ""
+	for _ = 1, math.floor((lockSched.total + 0.3) / 0.02) do
+		GAME.step(0.02)
+		for i, c in ipairs(gui.slotCards) do
+			local rot = c.button.Rotation
+			if not c.spinning and math.abs(rot) > 3 then
+				rotSeen = rotSeen + 1
+				syncAbs(c)
+				local r, u = rectOf(c.button), c.scale.Scale
+				local th = math.rad(rot)
+				local hp, hs = c.lockHit.Position, c.lockHit.Size
+				local function world(lx, ly)
+					local kk = r.w / c.cardW -- 슬롯 바 확대 x 카드 펑 배율
+					local dx, dy = (lx - c.cardW / 2) * kk, (ly - c.cardH / 2) * kk
+					return Vector2.new(r.x + r.w / 2 + dx * math.cos(th) - dy * math.sin(th), r.y + r.h / 2 + dx * math.sin(th) + dy * math.cos(th))
+				end
+				local x0, y0, x1, y1 = hp.X.Offset, hp.Y.Offset, hp.X.Offset + hs.X.Offset, hp.Y.Offset + hs.Y.Offset
+				local inside4 = { world(x0 + 2, y0 + 2), world(x1 - 2, y0 + 2), world(x0 + 2, y1 - 2), world(x1 - 2, y1 - 2), world((x0 + x1) / 2, (y0 + y1) / 2) }
+				local outside4 = { world(x0 - 3, (y0 + y1) / 2), world(x1 + 3, (y0 + y1) / 2), world((x0 + x1) / 2, y0 - 3), world((x0 + x1) / 2, y1 + 3) }
+				for _, p in ipairs(inside4) do
+					if not c.pointInLock(p) then
+						rotOk = false
+						rotDetail = string.format("카드%d rot=%.1f 안쪽 점이 히트박스 밖으로 판정", i, rot)
+					end
+				end
+				for _, p in ipairs(outside4) do
+					if c.pointInLock(p) then
+						rotOk = false
+						rotDetail = string.format("카드%d rot=%.1f 바깥 점이 히트박스 안으로 판정 (%.1f,%.1f) hit=%.0f,%.0f,%.0f,%.0f", i, rot, p.X, p.Y, x0, y0, x1, y1)
+					end
+				end
+			end
+		end
+	end
+	check("S31h 회전한 카드(|rot|>3°)에서도 pointInLock 이 히트박스 안 5점 true · 바깥 3px 4점 false", rotOk and rotSeen >= 6, rotDetail .. " n=" .. rotSeen)
+	GAME.step(2.0)
+	Hud.cancelRoll(gui)
 
 	setVp({ w = 390, h = 844, inset = baseInset, touch = true })
 	G.GUI_INSET = baseInset

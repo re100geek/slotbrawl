@@ -46,10 +46,13 @@ local function applyResult(actor, result)
 	actor.slots = result.slots
 	actor.slotRarities = result.rarities
 	actor.synergy = result.synergy
-	-- 새 키트는 스킬이 바로 준비된 상태로 시작한다
+	-- 새 키트는 스킬이 바로 준비된 상태로 시작한다. 잠겨서 유지된 칸은 같은 키트라 쿨타임도 그대로 둔다(보너스 아님).
 	for i = 1, Config.SlotRoll.SlotCount do
-		actor.skillReadyAt[i] = 0
+		if i ~= result.lockKept then
+			actor.skillReadyAt[i] = 0
+		end
 	end
+	actor.lockBlockUntil = Roster.now() + Config.SlotRoll.LockRollGrace
 	if actor.activeSlot < 1 or actor.activeSlot > Config.SlotRoll.SlotCount then
 		actor.activeSlot = 1
 	end
@@ -72,6 +75,7 @@ local function applyResult(actor, result)
 		rarities = result.rarities,
 		synergy = result.synergy,
 		mythic = mythic,
+		lockKept = result.lockKept, -- 잠겨서 그대로 유지된 칸(없으면 nil). 롤 연출에서 그 카드를 구분한다
 	}
 	if actor.player then
 		Net.fire(actor.player, "Announce", payload)
@@ -115,7 +119,7 @@ local function drawResult(actor, reason)
 		lockKept = lockedKept and lockIndex or 0,
 		reason = reason or "tick",
 	}, actor.player)
-	return { slots = slots, rarities = rarities, synergy = synergy, pityTriggered = pityTriggered }
+	return { slots = slots, rarities = rarities, synergy = synergy, pityTriggered = pityTriggered, lockKept = lockedKept and lockIndex or nil }
 end
 
 -- 즉시 롤(조인 시 초기 지급, 테스트용). 컷씬 중이면 예약한다.
@@ -223,7 +227,7 @@ function SlotService.switchSlot(actor, index)
 end
 
 -- 슬롯 잠금 토글: 카드 1칸을 다음 자동 롤에서 유지한다. 다른 칸을 누르면 잠금이 그 칸으로 옮겨 간다(항상 최대 1칸).
--- 반환: ok, "on" | "off" | 거부 사유. 컷씬·스턴 중에도 허용한다(롤 전에 미리 걸어 두는 용도).
+-- 반환: ok, "on" | "off" | 거부 사유. 스턴 중에는 허용한다(롤 전에 미리 걸어 두는 용도).
 function SlotService.toggleLock(actor, index)
 	index = tonumber(index)
 	if not index or index ~= math.floor(index) or index < 1 or index > Config.SlotRoll.SlotCount then
@@ -236,6 +240,13 @@ function SlotService.toggleLock(actor, index)
 		return false, "empty"
 	end
 	local now = Roster.now()
+	-- 컷씬 등으로 롤이 예약돼 있거나, 롤이 적용된 직후 연출 중이면 거부한다(방금 쓴 잠금이 다시 걸리는 역전 방지)
+	if actor.pendingRoll ~= nil then
+		return false, "roll_pending"
+	end
+	if now < (actor.lockBlockUntil or 0) then
+		return false, "roll_grace"
+	end
 	if now < (actor.lockReadyAt or 0) then
 		return false, "cooldown"
 	end

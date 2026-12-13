@@ -235,7 +235,7 @@ end
 
 -- 눌림 2px: 얼굴(Face)이 PressDepth 만큼 내려앉고 그림자는 그대로다(그림자 두께가 그만큼 줄어 "눌린" 느낌)
 Hud.pressed = setmetatable({}, { __mode = "k" }) -- button -> true(누르는 중)
-local function pressDepth(button, face)
+local function pressDepth(button, face, pressFilter)
 	local function set(down)
 		face.Position = UDim2.fromOffset(0, down and C.PressDepth or 0)
 		Hud.pressed[button] = down or nil
@@ -246,7 +246,8 @@ local function pressDepth(button, face)
 				return input.UserInputType == Enum.UserInputType.MouseButton1
 					or input.UserInputType == Enum.UserInputType.Touch
 			end)
-			if ok and isPress then
+			-- pressFilter: 카드 안 잠금 히트박스를 누른 경우 카드 전체가 같이 눌려 내려가지 않게 한다
+			if ok and isPress and (not pressFilter or pressFilter(input)) then
 				set(true)
 			end
 		end)
@@ -261,7 +262,7 @@ end
 
 -- 그림자 + 얼굴 + 외곽선 한 벌. 눌러지는 버튼이면 투명 TextButton 위에 얹는다(입력은 button 이 받는다).
 -- radius: 숫자(px) 또는 "circle"
-local function plate(parent, name, fill, radius, asButton)
+local function plate(parent, name, fill, radius, asButton, pressFilter)
 	local holder
 	if asButton then
 		holder = Instance.new("TextButton")
@@ -291,7 +292,7 @@ local function plate(parent, name, fill, radius, asButton)
 		end
 	end
 	if asButton then
-		pressDepth(holder, face)
+		pressDepth(holder, face, pressFilter)
 	end
 	return holder, face, shadow, faceStroke
 end
@@ -879,7 +880,7 @@ function Hud.layoutCard(card, cardW, cardH, keycaps)
 	-- 코드 칩(오른쪽 위) · 이름 상자(왼쪽, 최대 2줄)
 	local codeW = round(measureText("MMM", oddsSize, 999)) + 12
 	local codeH = oddsSize + 6
-	local nameY = C.RarityBand + 7
+	local nameY = C.RarityBand + 8 -- 잠금 아이콘(윗변 위 Lift 부터 18px)이 y=12 에서 끝나므로 이름 칸·코드 칩은 그 아래서 시작
 	card.codePill.AnchorPoint = Vector2.new(1, 0)
 	card.codePill.Position = UDim2.fromOffset(cardW - pad, nameY)
 	card.codePill.Size = UDim2.fromOffset(codeW, codeH)
@@ -914,7 +915,7 @@ function Hud.layoutCard(card, cardW, cardH, keycaps)
 	-- 잠금 아이콘(18x18): 시너지 태그 왼쪽, 윗변에 걸침. 히트박스(>=36): 아이콘 가로 중심에 맞춰 아이콘 윗변부터 아래로.
 	local SL = C.SlotLock
 	local iconX = cardW - 8 - 32 - SL.Gap - SL.Icon
-	local iconY = -round(SL.Icon / 2)
+	local iconY = -SL.Lift
 	card.lockIcon.Position = UDim2.fromOffset(iconX, iconY)
 	card.lockIcon.Size = UDim2.fromOffset(SL.Icon, SL.Icon)
 	card.lockHit.Position = UDim2.fromOffset(iconX + round(SL.Icon / 2) - round(SL.Hit / 2), iconY)
@@ -922,7 +923,7 @@ function Hud.layoutCard(card, cardW, cardH, keycaps)
 end
 
 -- 슬롯 잠금 토글: 18x18 자물쇠 아이콘(그림만) + 그 위에 얹은 36x36 이상 투명 TextButton(실제 누르는 곳).
--- 아이콘은 카드 윗변에 걸쳐 시너지 태그 왼쪽에, 히트박스는 아이콘 윗변부터 아래로 놓는다(카드 폭 안).
+-- 아이콘·히트박스는 카드 윗변 위로 Lift(<= CardGap) px 만 나와 윗줄 카드를 침범하지 않는다. 시너지 태그 왼쪽, 카드 폭 안.
 local function buildLockToggle(face, index)
 	local SL = C.SlotLock
 	local icon = frame(face, { Name = "LockIcon", Size = UDim2.fromOffset(SL.Icon, SL.Icon), BackgroundColor3 = COLORS.paper, ZIndex = 9 })
@@ -948,6 +949,43 @@ local function buildLockToggle(face, index)
 	return { icon = icon, shackle = shackle, body = body, hit = hit, index = index }
 end
 
+-- 화면 좌표 pos 가 카드 잠금 히트박스 안인가. 카드 회전(롤 중 -4~-12°)·UIScale·윗변 위 돌출 영역을 반영한다:
+-- 카드 버튼(회전하지 않는 슬롯 바의 자식)의 AbsolutePosition/Size 는 회전 전 사각형이므로, 점을 카드 중심 기준으로 역회전해 카드 로컬 좌표로 바꿔 비교한다.
+function Hud.pointInLockHit(card, pos)
+	local b, hit = card and card.button, card and card.lockHit
+	if not b or not hit or not pos or hit.Visible == false then
+		return false
+	end
+	local ps, sz = b.AbsolutePosition, b.AbsoluteSize
+	if not ps or not sz then
+		return false
+	end
+	local w, h = card.cardW, card.cardH
+	local k = sz.X / math.max(1, w)
+	local th = math.rad(b.Rotation or 0)
+	local c, s = math.cos(th), math.sin(th)
+	local dx, dy = pos.X - (ps.X + sz.X / 2), pos.Y - (ps.Y + sz.Y / 2)
+	local lx = (dx * c + dy * s) / k + w / 2
+	local ly = (-dx * s + dy * c) / k + h / 2
+	local hp, hs = hit.Position, hit.Size
+	return lx >= hp.X.Offset and lx <= hp.X.Offset + hs.X.Offset and ly >= hp.Y.Offset and ly <= hp.Y.Offset + hs.Y.Offset
+end
+
+-- 롤 중에는 모든 자물쇠를 즉시 숨기고 히트박스도 끈다(잔상 오터치 방지). 서버가 이번 롤에서 유지한 칸(lockKept)만 잠긴 아이콘으로 남긴다.
+function Hud.refreshLock(card)
+	local spin = card.spinning == true
+	card.lockHit.Visible = not spin
+	if spin then
+		card.lockIcon.Visible = card.lockKept == true
+		if card.lockKept then
+			Hud.setLock(card, true)
+		end
+	else
+		card.lockKept = nil
+		card.lockIcon.Visible = true
+	end
+end
+
 -- 잠금 표시: 켜면 금색 면 + 걸쇠가 몸통에 닫힘, 끄면 종이색 면 + 걸쇠가 열림
 function Hud.setLock(card, on)
 	on = on == true
@@ -957,7 +995,10 @@ function Hud.setLock(card, on)
 end
 
 local function buildSlotCard(bar, index, M)
-	local button, face, shadow, faceStroke = plate(bar, "slotBtn" .. index, COLORS.paper, RAD, true)
+	local cardRef = {}
+	local button, face, shadow, faceStroke = plate(bar, "slotBtn" .. index, COLORS.paper, RAD, true, function(input)
+		return not Hud.pointInLockHit(cardRef.card, input and input.Position)
+	end)
 	button.AnchorPoint = Vector2.new(0.5, 0.5)
 	button.Size = UDim2.fromOffset(M.cardW, M.cardH)
 	local pos = M.cardPos[index]
@@ -1094,6 +1135,10 @@ local function buildSlotCard(bar, index, M)
 		rarityId = nil,
 		teasePulses = 0,
 	}
+	cardRef.card = card
+	card.pointInLock = function(pos)
+		return Hud.pointInLockHit(card, pos)
+	end
 	Hud.layoutCard(card, M.cardW, M.cardH, true)
 	Hud.setLock(card, false)
 	return card
@@ -1774,9 +1819,10 @@ function Hud.update(refs, state)
 			card.keycap.Visible = refs.keycapsOn ~= false
 		end
 		setCardActive(card, i == me.activeSlot)
-		if card.locked ~= (me.lockSlot == i) then
+		if not card.spinning and card.locked ~= (me.lockSlot == i) then
 			Hud.setLock(card, me.lockSlot == i)
 		end
+		Hud.refreshLock(card)
 
 		local kit = kitId and KitTable.get(kitId) or nil
 		local remain = me.skillCd and me.skillCd[i] or 0
@@ -2062,6 +2108,8 @@ function Hud.rollGeometry(refs)
 	local barW = M.slotBarW
 	local stack = { cols = M.slotCols or count, rows = M.slotRows or 1 }
 	local lift = C.CardTagLift -- 카드 윗변 위로 돌출되는 키캡·시너지 태그(외곽선 포함)
+	local SL = C.SlotLock
+	local iconCx = cardW - 8 - 32 - SL.Gap - SL.Icon + SL.Icon / 2 -- layoutCard 와 같은 잠금 아이콘 가로 중심
 	local function fits(s, k, d, r)
 		for n = 0, count do
 			local theta = math.rad(fx.RollTiltDeg * n)
@@ -2091,6 +2139,36 @@ function Hud.rollGeometry(refs)
 				for j = i + 1, count do
 					if Hud.obbGap(boxes[i], boxes[j]) < 1 then
 						return false
+					end
+				end
+			end
+			-- 윗변 위로 돌출한 잠금 아이콘·히트박스(카드와 함께 회전·확대): 다른 카드 본체와 겹치지 않고(0px) 화면·장애물 안
+			local th = math.rad(-fx.RollTiltDeg * n)
+			local c, sn = math.cos(th), math.sin(th)
+			for i = 1, count do
+				local b = boxes[i]
+				for _, part in ipairs({ { SL.Icon, SL.Icon }, { SL.Hit, SL.Hit } }) do
+					local pw = part[1]
+					local ox = iconCx - cardW / 2
+					local oy = -SL.Lift + pw / 2 - cardH / 2
+					local box = {
+						cx = b.cx + (ox * c - oy * sn) * s, cy = b.cy + (ox * sn + oy * c) * s,
+						w = pw * s, h = pw * s, rot = b.rot,
+					}
+					for j = 1, count do
+						if j ~= i and Hud.obbGap(box, boxes[j]) < -1e-6 then
+							return false
+						end
+					end
+					local ex = (box.w / 2) * (math.abs(c) + math.abs(sn))
+					local lx0, lx1, ly0, ly1 = box.cx - ex, box.cx + ex, box.cy - ex, box.cy + ex
+					if lx0 < 0 or lx1 > M.w or ly0 < 0 then
+						return false
+					end
+					for _, ob in ipairs(obstacles) do
+						if (not ob.onlyEnlarged or s > 1.0001) and lx0 < ob.x1 + 0.5 and ob.x0 < lx1 + 0.5 and ly0 < ob.y1 + 0.5 and ob.y0 < ly1 + 0.5 then
+							return false
+						end
 					end
 				end
 			end
@@ -2495,6 +2573,8 @@ function Hud.cancelRoll(refs)
 	for i, card in ipairs(refs.slotCards) do
 		cancelTweens(card)
 		card.spinning = false
+		card.lockKept = nil
+		Hud.refreshLock(card)
 		card.reelStop = (card.reelStop or 0) + 1
 		card.scale.Scale = 1
 		card.flash.BackgroundTransparency = 1
@@ -2535,6 +2615,9 @@ function Hud.playRoll(refs, payload)
 	tweenBarScale(refs, geo.scale)
 	for _, card in ipairs(refs.slotCards) do
 		card.spinning = true
+		card.lockKept = payload.lockKept == card.index
+		Hud.setLock(card, card.lockKept)
+		Hud.refreshLock(card)
 		card.cooldown.Size = UDim2.fromScale(1, 0)
 		card.cdText.Text = ""
 		setSynergy(card, "")
@@ -2572,6 +2655,7 @@ function Hud.playRoll(refs, payload)
 			local prevText = card.name.Text
 			local curY = clamp(card.name.Position.Y.Offset, 0, card.reelH)
 			card.spinning = false
+			Hud.refreshLock(card)
 			setCardContent(card, kitId, rarityId)
 			local H = card.reelH
 			local stopId = (card.reelStop or 0) + 1
