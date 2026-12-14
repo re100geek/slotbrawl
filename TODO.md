@@ -28,6 +28,12 @@
 - [ ] Bot difficulty presets (guard chance / reaction) instead of one setting
 - [ ] Lose-vs-gain curve review: is 10% steal enough to feel threatening?
 
+## Slot lock review leftovers (Gemini 4 Neon 95, branch t3/slot-lock-touch-hitbox @ 7ee71dc)
+
+- [ ] Minor 1: after a roll ends, taps on the lock icon do nothing until the server `LockRollGrace` (2.6s) expires; a `lockKept` reel's text also rotates. Decide: show a disabled state or accept taps early
+- [ ] Minor 2: `tools/sim/client_check.lua` S31e has an unneeded exception condition; tighten the assertion
+- [ ] Minor 3: `Hud.pointInLockHit` returns early on `k <= 0`; drop or justify the guard
+
 ## M2 (next milestone)
 
 - [ ] Lobby place + `TeleportService` reserved server matchmaking
