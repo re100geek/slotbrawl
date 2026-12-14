@@ -506,6 +506,82 @@ check("B7 슬롯 1/2/3 전환 · 0.15초 스왑 쿨다운 · 범위 밖 거부 �
 		and ok3 == true and actor1.activeSlot == 2,
 	string.format("active=%s", tostring(actor1.activeSlot)))
 
+-- B7b: 슬롯 잠금 — 1칸만, 다음 롤 한 번만 유지, 서버가 판정(토글 쿨다운·범위·사망 거부)
+do
+fightReset(actor1, actor2)
+setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")
+actor1.pityRolls = 0
+actor1.lockSlot, actor1.lockReadyAt, actor1.lockBlockUntil, actor1.pendingRoll = nil, 0, 0, nil
+advance(0.3)
+local lockOn, lockOnWhy = SlotService.toggleLock(actor1, 3)
+local lockFast, lockFastWhy = SlotService.toggleLock(actor1, 1)
+advance(0.3)
+local lockMove = SlotService.toggleLock(actor1, 1) -- 다른 칸을 누르면 잠금이 옮겨 간다(최대 1칸)
+local movedTo = actor1.lockSlot
+advance(0.3)
+local lockOff, lockOffWhy = SlotService.toggleLock(actor1, 1)
+local clearedAfterOff = actor1.lockSlot == nil
+advance(0.3)
+local badOk = {}
+for _, bad in ipairs({ 0, 4, 2.5, "x" }) do
+	advance(0.3)
+	badOk[#badOk + 1] = SlotService.toggleLock(actor1, bad)
+end
+advance(0.3)
+SlotService.toggleLock(actor1, 3)
+local snapMe = Roster.ffaSnapshot(P1, Roster.ffaRanking()).me
+local snapLock = snapMe and snapMe.lockSlot
+SlotService.rng = scripted({ 0.99, 0.0, 0.5, 0.0, 0.1, 0.0 }) -- infinite_void, nitro_striker, elastic_brawler
+actor1.skillReadyAt = { Roster.now() + 5, 0, Roster.now() + 8 } -- 잠긴 3번의 쿨타임은 유지, 1번은 새 키트라 0
+local keptAnnounces = fireCount("Announce", function(p) return p.kind == "slot_roll" and p.lockKept == 3 end)
+SlotService.rollActor(actor1, "tick")
+local keptAnnounced = fireCount("Announce", function(p) return p.kind == "slot_roll" and p.lockKept == 3 end) == keptAnnounces + 1
+local cdKept = actor1.skillReadyAt[3] > Roster.now() + 6 and actor1.skillReadyAt[1] == 0
+local graceOk, graceWhy = SlotService.toggleLock(actor1, 1) -- 롤 직후 연출 중에는 거부
+local keptSlots = table.concat(actor1.slots, ",")
+local keptRarity = actor1.slotRarities[3]
+local consumed = actor1.lockSlot == nil
+SlotService.rng = scripted({ 0.99, 0.0, 0.5, 0.0, 0.1, 0.0 })
+SlotService.rollActor(actor1, "tick")
+local freeSlots = table.concat(actor1.slots, ",")
+SlotService.rng = nil
+-- 컷씬 중 롤은 예약(pendingRoll)된다 → 예약 중에는 토글 거부
+actor1.lockBlockUntil = 0
+actor1.cutsceneUntil = Roster.now() + 5
+SlotService.rollActor(actor1, "tick")
+local pendingOk, pendingWhy = SlotService.toggleLock(actor1, 1)
+actor1.cutsceneUntil = 0
+advance(0.3) -- 컷씬이 끝나 예약 롤이 적용되고 유예가 시작된다
+local appliedGrace, appliedWhy = SlotService.toggleLock(actor1, 1)
+advance(Config.SlotRoll.LockRollGrace + 0.1)
+G.SET_LOCAL_PLAYER(P1)
+Net.get("Action"):FireServer("lock", 2)
+local routed = actor1.lockSlot == 2
+Roster.resetMatch()
+local resetCleared = actor1.lockSlot == nil and actor1.lockReadyAt == 0 and actor1.lockBlockUntil == 0
+advance(0.3)
+actor1.alive = false
+local deadOk, deadWhy = SlotService.toggleLock(actor1, 1)
+actor1.alive = true
+actor1.lockSlot = nil
+check("B7b 슬롯 잠금: 토글 on/off · 연타 0.25초 거부 · 다른 칸은 잠금 이동(최대 1칸) · 범위 밖·사망 거부 · 스냅샷 lockSlot · Action(lock) 라우팅",
+	lockOn == true and lockOnWhy == "on" and lockFast == false and lockFastWhy == "cooldown"
+		and lockMove == true and movedTo == 1 and lockOff == true and lockOffWhy == "off" and clearedAfterOff
+		and badOk[1] == false and badOk[2] == false and badOk[3] == false and badOk[4] == false
+		and snapLock == 3 and routed and deadOk == false and deadWhy == "dead" and resetCleared,
+	string.format("on=%s fast=%s/%s moved=%s snap=%s routed=%s", tostring(lockOn), tostring(lockFast), tostring(lockFastWhy),
+		tostring(movedTo), tostring(snapLock), tostring(routed)))
+check("B7c 잠금 3번 슬롯: 다음 롤에서 thunder_flash 유지(1·2번만 새로 뽑힘) · 등급 유지 · 롤 한 번에 해제 · 다음 롤은 평소처럼 전부 교체",
+	keptSlots == "infinite_void,nitro_striker,thunder_flash" and keptRarity == KitTable.get("thunder_flash").rarity and consumed
+		and freeSlots == "infinite_void,nitro_striker,elastic_brawler",
+	keptSlots .. " | " .. freeSlots)
+check("B7d 재잠금 역전 차단: 롤 적용 직후 유예(roll_grace) · 컷씬 예약 중(roll_pending) 거부 · 유예가 끝나면 허용 · 잠긴 칸 쿨타임 유지(새 칸은 0) · Announce.lockKept=3 · resetMatch 가 잠금 초기화",
+	graceOk == false and graceWhy == "roll_grace" and pendingOk == false and pendingWhy == "roll_pending"
+		and appliedGrace == false and appliedWhy == "roll_grace" and routed and cdKept and keptAnnounced and resetCleared,
+	string.format("grace=%s pending=%s/%s applied=%s cd=%s ann=%s reset=%s", tostring(graceWhy), tostring(pendingOk), tostring(pendingWhy),
+		tostring(appliedWhy), tostring(cdKept), tostring(keptAnnounced), tostring(resetCleared)))
+end
+
 -- B8: 슬롯별 독립 스킬 쿨다운
 fightReset(actor1, actor2)
 setSlots(actor1, "elastic_brawler", "nitro_striker", "thunder_flash")

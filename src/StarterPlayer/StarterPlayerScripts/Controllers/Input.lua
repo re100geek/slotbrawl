@@ -322,9 +322,24 @@ function Input.new(refs, actionRemote, getMoveDirection)
 	bindHold(rawButton(refs.ultButton), ult, nil)
 	bindHold(rawButton(refs.guardButton), guardOn, guardOff)
 	bindHold(rawButton(refs.dashButton), dash, nil)
+	-- 잠금 히트박스 안에서 시작한 눌림은 슬롯 전환으로 넘기지 않는다(자식 버튼이 입력을 먹지 못하는 경우 대비).
+	-- 카드 회전(롤 중 -4~-12°)·윗변 위 돌출 영역은 Hud.pointInLockHit 이 카드 로컬 좌표로 바꿔 판정한다.
+	local function inLockHit(card, input)
+		local pos = input and input.Position
+		return card ~= nil and card.pointInLock ~= nil and pos ~= nil and card.pointInLock(pos) == true
+	end
 	for index = 1, 3 do
-		bindHold(refs["slotBtn" .. index], function()
-			slot(index)
+		local card = refs.slotCards and refs.slotCards[index]
+		local button = refs["slotBtn" .. index]
+		if button then
+			button.InputBegan:Connect(function(input)
+				if isPress(input) and not state.paused and not inLockHit(card, input) then
+					slot(index)
+				end
+			end)
+		end
+		bindHold(card and card.lockHit, function()
+			send("lock", index)
 		end, nil)
 	end
 

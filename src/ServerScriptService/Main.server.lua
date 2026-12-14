@@ -87,6 +87,8 @@ actionRemote.OnServerEvent:Connect(function(player, action, arg)
 		CombatService.ult(actor)
 	elseif action == "slot" then
 		SlotService.switchSlot(actor, arg)
+	elseif action == "lock" then
+		SlotService.toggleLock(actor, arg)
 	elseif action == "guard" then
 		CombatService.guard(actor, true)
 	elseif action == "guard_off" then

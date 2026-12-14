@@ -249,6 +249,9 @@ Config.SlotRoll = {
 	Interval = 30,
 	MinKeepSeconds = 5,
 	SwapCooldown = 0.15,
+	-- 슬롯 잠금: 카드 1칸을 다음 자동 롤에서 그대로 유지한다(롤 한 번에 소모, 기본 제공)
+	LockCooldown = 0.25, -- 토글 연타 방지(초, 서버 판정)
+	LockRollGrace = 2.6, -- 롤 적용 직후 롤 연출(약 2.5초) 동안은 잠금 토글을 받지 않는다(재잠금 역전 방지)
 	-- 합 100. 3슬롯 롤당 Mythic >= 1 확률 = 1 - 0.97^3 = 8.73%
 	Weights = { common = 44, uncommon = 28, rare = 16, epic = 9, mythic = 3 },
 	PityRolls = 10,
@@ -403,6 +406,9 @@ Config.Hud = {
 	-- 롤 확대·기울기는 Config.Fx.RollBarScale / RollTilt* 가 정한다. 상단 칩·ROLL 타이머와 슬롯 바 사이 세로 간격은
 	-- 확대된 바가 기울어 올라가는 높이만큼 확보하되(Hud.tiltReserve) 이 값(px)을 넘기지 않고, 아래 흐름이 모자라면 줄인다.
 	TiltGapMax = 96,
+	-- 슬롯 잠금 토글: 보이는 아이콘은 작게(Icon), 실제 누르는 투명 TextButton 은 크게(Hit >= 36). 둘은 따로 둔다.
+	-- 아이콘은 카드 윗변에 걸쳐 시너지 태그 왼쪽(Gap px 띄움)에 놓고, 히트박스는 아이콘 윗변에서 아래로 Hit px(둘 다 윗변 위로 Lift px).
+	SlotLock = { Icon = 18, Hit = 36, Gap = 4, MinHit = 36, Lift = 6 }, -- Lift: 카드 윗변 위 돌출 px. 줄 간격(CardGap) 이하여야 윗줄 카드를 침범하지 않는다
 	CardTagLift = 11, -- 카드 윗변 위로 돌출되는 키캡·시너지 태그 높이(18px 알약의 절반 9 + 외곽선 2). 롤 확대 시 x1.55
 	SlotMaxY = 0.30, -- 슬롯 바 윗변이 놓일 수 있는 가장 낮은 위치(HUD 높이 비율)
 	-- 행동 버튼 5개: 지름 = 화면 높이 x BtnRatio (최소 BtnMin). 세로 화면은 폭의 BtnPortraitMaxW 를 넘지 않는다.
