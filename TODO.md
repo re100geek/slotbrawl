@@ -13,7 +13,7 @@
 - [x] Field events: coin rain, giant coin, spin rush (R2+)
 - [x] HUD: coins, rank, danger colouring, board, timer, event chip, reels, gauge, tokens, reroll buttons
 - [x] Mobile buttons (attack/spin/guard/dash) + keyboard (Z/X/C/Q), responsive for short screens
-- [x] Headless server sim (96 checks) and HUD layout check (31 checks)
+- [x] Headless server sim and HUD layout check (`tools/sim/run.py`, `tools/sim/run_client.py` — counts are the command output)
 - [x] Rojo build with script byte check
 - [x] Publish to Open Cloud place
 
@@ -45,6 +45,7 @@
 
 ## M3 (infra)
 
+- [ ] `docs/tweak-panel.md` 구현: Studio 플레이 중 `/tweak` 오버레이 + Output 저장 블록(`TweakService.lua`, 게이트 A)
 - [ ] Analytics counters: spin result distribution, perfect-guard rate, win rate by rank tier
 - [ ] Mobile 60fps pass: lower coin/part counts, effect budget cap
 - [ ] Localisation: English first, Korean strings kept separate

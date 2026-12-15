@@ -16,14 +16,19 @@
 
 ```bash
 python3 tools/check_lua.py        # 문법
-python3 tools/sim/run.py          # 서버 시나리오 96검사
-python3 tools/sim/run_client.py   # HUD 레이아웃 31검사
+python3 tools/sim/run.py          # 서버 시나리오
+python3 tools/sim/run_client.py   # HUD 레이아웃
 python3 tools/build_rbxlx.py      # Rojo 빌드 + 스크립트 바이트 대조
+python3 tools/check_docs.py       # 문서 경로·검사 개수·채점 척도
 ```
 
 산출물
 - `build/slotbrawl.rbxl` — **업로드용 바이너리** (`application/octet-stream`)
 - `build/slotbrawl.rbxlx` — 확인용 XML (업로드하면 `DataLoss`로 거부됨)
+
+올리기 전 확인 두 가지
+- `Config.Debug.Tweak`가 `false`인가 — 개발자용 `/tweak` 패널이 배포 빌드에 켜져 있으면 안 된다(`docs/tweak-panel.md`).
+- `git status`에 `.env.local`과 `build/`가 올라갈 파일로 잡히지 않는가.
 
 ## 2. 업로드 (신형 엔드포인트)
 

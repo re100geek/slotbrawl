@@ -5,7 +5,7 @@
 | 표면 | 도구 | 맡는 일 | 절대 하지 않는 일 |
 | --- | --- | --- | --- |
 | **오케스트레이터** | Gemini 4 Neon (Google Antigravity, `agy`) | 기획, `SPEC.md`, 작업 지시서, 확률·밸런스 표 설계, 영문 카피, 블라인드 교차 리뷰 | Luau 직접 구현, `src/` 수치 임의 수정 |
-| **구현 에이전트** | Claude Code (`claude`) | Git worktree에서 Luau 구현, 검증 4종 실행, Studio MCP로 씬·UI 확인 | 스펙에 없는 밸런스 값 변경, 승인 없는 퍼블리시 |
+| **구현 에이전트** | Claude Code (`claude`) | Git worktree에서 Luau 구현, 검증 5종 실행, Studio MCP로 씬·UI 확인 | 스펙에 없는 밸런스 값 변경, 승인 없는 퍼블리시 |
 | **컨트롤 플레인** | T3 Code (`t3`) | 스레드별 모델 전환, 작업 지시서 `@` 핸드오프, worktree 격리, 한도 확인 | 코드 판단, 스펙 작성 |
 
 `AGENTS.md`는 **코드 규칙**, 이 문서는 **누가 무엇을 언제 넘기는가**다. 둘이 충돌하면 `AGENTS.md`가 이긴다.
@@ -16,7 +16,7 @@
 
 **맡는 일**
 
-- `SPEC.md`(현재 마일스톤 확정 스펙)와 기능별 스펙 `docs/spec/<기능>.md` 작성.
+- `SPEC.md`(현재 마일스톤 확정 스펙)와 기능별 스펙(`SPEC-V2.md`·`SPEC-P2.md`) 작성. 스펙은 마일스톤 단위로 덮어쓰고, 기능별 상세는 해당 스펙 파일 안에서 섹션으로 나눈다(별도 spec 폴더는 두지 않는다).
 - `docs/handoff-template.md` 양식으로 **작업 지시서** 작성. 목표·수정 금지 파일·수용 기준·검증 명령을 채워서 넘긴다.
 - 확률·밸런스 **표 설계**. 실제 값은 표로 확정하고, 구현은 `src/ReplicatedStorage/Shared/Config.lua`(심볼은 `SpinTable.lua`)에만 넣게 한다.
 - 영문 카피: 게임 설명 첫 줄, 아이콘 문구, 심볼 이름, UI 라벨.
@@ -32,8 +32,9 @@
 
 ```
 SPEC.md                      ← 지금 마일스톤의 확정 스펙 (덮어쓰기)
-docs/spec/<기능>.md           ← 기능별 상세 스펙 아카이브
+SPEC-V2.md / SPEC-P2.md      ← 다음 단계·보류 트랙 스펙 아카이브
 docs/handoff/<날짜>-<기능>.md ← 실제로 넘긴 작업 지시서 기록 (선택이지만 권장)
+docs/review/<날짜>-<기능>.md  ← 채점 점수·사유 (리뷰마다 1장)
 ```
 
 ---
@@ -46,23 +47,24 @@ docs/handoff/<날짜>-<기능>.md ← 실제로 넘긴 작업 지시서 기록 (
 - `AGENTS.md`를 따른다: 서버 판정 원칙, `Config.lua` 단일 수치 출처, 개인정보 금지, `.env.local` 출력 금지.
 - 스펙에 없는 수치 변경 금지. 구현 중 수치가 애매하면 **멈추고 오케스트레이터에 질문**을 남긴다(추측해서 넣지 않는다).
 
-**검증 4종 — 전부 통과해야 보고한다**
+**검증 5종 — 전부 통과해야 보고한다**
 
 ```bash
-python3 tools/check_lua.py        # Luau 17파일 파싱
-python3 tools/sim/run.py          # 서버 시뮬 96검사
-python3 tools/sim/run_client.py   # 모바일 HUD 31검사
+python3 tools/check_lua.py        # Luau 문법
+python3 tools/sim/run.py          # 서버 시뮬
+python3 tools/sim/run_client.py   # 모바일 HUD
 python3 tools/build_rbxlx.py      # Rojo 빌드 + 스크립트 바이트 대조
+python3 tools/check_docs.py       # 문서 경로·검사 개수·채점 척도
 ```
 
-검사 수가 줄었거나 늘었으면 그 이유를 보고에 적는다. 하나라도 실패하면 실패 출력 그대로 붙인다.
+검사 개수는 문서에 적지 않는다(명령 출력이 정본). 수가 줄었거나 늘었으면 그 이유를 보고에 적는다. 하나라도 실패하면 실패 출력 그대로 붙인다.
 
 **Studio MCP 확인 (선택이지만 UI·씬 변경 시 필수)**
 
 - Studio: `Assistant → … → Manage MCP Servers → Enable Studio as MCP server` 켜기.
 - `Quick connect`에서 **Claude Code**와 **Antigravity**를 켜면 각 클라이언트가 바로 붙는다.
 - 확인: "list my open Roblox Studio windows" → 열려 있는 place 이름이 나와야 한다. Studio 쪽 녹색 표시에 연결 수가 뜬다.
-- MCP는 **읽기·씬 점검·플레이테스트 실행**에 쓴다. 검증 4종을 대체하지 않는다.
+- MCP는 **읽기·씬 점검·플레이테스트 실행**에 쓴다. 검증 5종을 대체하지 않는다.
 
 **퍼블리시**
 
@@ -97,14 +99,16 @@ gh repo clone re100geek/slotbrawl
 - **모델 전환**: 같은 스레드에서 provider를 바꾸면 T3 Code가 대화 이력을 예산 안에서 넘긴다(portable handoff). 추론 흔적·도구 상태는 넘어가지 않으므로, **핵심 제약(수정 금지 파일, 검증 명령)은 새 메시지에 한 번 더 적는다.**
 - **한도 확인**: `agy` 안에서는 `/usage`, Claude Code는 `/status`. 한도가 먼저 닳은 쪽의 단순 작업(문구·라벨·주석)은 다른 쪽으로 넘긴다.
 - **권한 모드**: 구현 스레드는 `Auto-accept edits`, 리뷰 스레드는 `Supervised`(읽기 위주)로 둔다.
+- **에포트**: 기본 `Extra High`. 아키텍처·구조를 새로 정하는 결정만 `Ultra`. 새 모델·에포트로 바꿀 때는 `docs/eval/canary.md`의 고정 소작업으로 비교한 뒤 정한다.
+- **한도에 막혔을 때**: 기다리거나 다른 쪽으로 넘긴다. 품질 기준(게이트·검사)을 낮춰서 넘기지 않는다.
 
 ---
 
 ## 4. 표준 흐름 (한 기능 = 1사이클)
 
 1. **스펙 (Neon)** — 목표 한 문장, 바꿀 파일, 밸런스 표, 수용 기준, 목표 지표를 `SPEC.md`에 쓴다.
-2. **지시서 (Neon)** — `docs/handoff-template.md`를 채운다. 검증 4종과 교차 리뷰 체크리스트를 미리 적는다.
-3. **구현 (Claude Code, worktree)** — 구현 → 검증 4종 → Studio MCP로 씬·UI 확인 → 커밋. 보고 형식은 지시서 §8.
+2. **지시서 (Neon)** — `docs/handoff-template.md`를 채운다. 검증 5종과 교차 리뷰 체크리스트를 미리 적는다.
+3. **구현 (Claude Code, worktree)** — 구현 → 검증 5종 → Studio MCP로 씬·UI 확인 → 커밋. 보고 형식은 지시서 §8.
 4. **블라인드 교차 리뷰 (Neon, 새 스레드)** — 아래 §5.
 5. **수정·머지 (Claude Code)** — 리뷰에서 나온 항목만 고치고 재검증 → `main` 머지. 퍼블리시는 승인 후.
 
@@ -124,7 +128,7 @@ gh repo clone re100geek/slotbrawl
 2. **모바일 UI** — 390×844에서 HUD 겹침·터치 영역 44px 미만·짧은 화면에서 잘림.
 3. **AI 티** — 설명조 문구, 어색한 영문, 과한 이펙트, 근거 없는 밸런스 값.
 
-**출력**: 항목별 `파일:줄` + 재현 방법 + 심각도(blocker/major/minor) + **10점 점수**. **8점 미만이면 머지하지 않는다.** 점수와 사유는 `docs/review/<날짜>-<기능>.md`에 남긴다.
+**출력**: 항목별 `파일:줄` + 재현 방법 + 심각도(blocker/major/minor) + **100점 점수**. **80점 미만이면 머지하지 않는다.** 점수와 사유는 `docs/review/<날짜>-<기능>.md`에 남긴다.
 
 ---
 
@@ -152,12 +156,19 @@ gh repo clone re100geek/slotbrawl
 
 | 파일 | 내용 |
 | --- | --- |
-| `AGENTS.md` | 코드 규칙, 검증 4종, 스타일 |
+| `AGENTS.md` | 코드 규칙, 검증 5종, 스타일 |
+| `PROJECT.md` | 진입점 — 6문답·취향·문서 색인 |
+| `lessons.md` / `decisions.md` / `glossary.md` | 다시 하지 말 것 / 결정과 버린 대안 / 용어 |
 | `TEAM.md` | 이 문서 — 역할·흐름·우선순위 |
 | `PRD.md` | M0+M1 현재 구현 범위 |
 | `docs/GDD.md` | 게임 설계 전반(전투·스핀·밸런스·로드맵) |
-| `docs/spec/` | 기능별 확정 스펙 |
+| `SPEC.md` / `SPEC-V2.md` / `SPEC-P2.md` | 현행 확정 스펙 / 다음 단계 / 보류 트랙 |
 | `docs/handoff-template.md` | Neon → Claude Code 작업 지시서 양식 |
+| `docs/reference-compare.md` | 레퍼런스 vs 결과 비교·재측정 양식 |
+| `docs/playtest/` | 녹화를 번호 붙은 수정 목록으로 |
+| `docs/eval/canary.md` | 모델·에포트 비교용 고정 소작업 |
+| `docs/tweak-panel.md` | Studio 플레이 중 수치 조정 패널 |
+| `docs/review/` | 100점 채점 기록 |
 | `docs/youtube-500-success-analysis.md` | 520편 조사 보고서와 적용안 |
 | `docs/research/` | 조사 파이프라인 스크립트·집계 결과 |
 | `docs/PUBLISH.md` | Open Cloud 퍼블리시 절차와 이력 |
@@ -168,4 +179,4 @@ gh repo clone re100geek/slotbrawl
 - 개인정보(실명·학교·주소·전화번호)를 코드·주석·문서·예시 문자열에 넣지 않는다. 공개 예시는 중립 이름을 쓴다.
 - `.env`, `.env.local`, Open Cloud 키, API 키를 출력하거나 커밋하지 않는다.
 - `src/`를 건드리지 않는 문서 작업과 밸런스 변경을 같은 커밋에 섞지 않는다.
-- 검증 4종을 통과하지 않은 상태로 "완료"라고 보고하지 않는다.
+- 검증 5종을 통과하지 않은 상태로 "완료"라고 보고하지 않는다.

@@ -3,7 +3,7 @@
 - **작성일**: 2026-12-09
 - **작성자**: 오케스트레이터 (Gemini 4 Neon)
 - **대상 마일스톤**: M2 (P1 머지 완료본 위에 우선순위 4번 + M2 리텐션 코어 반영)
-- **선행 조건**: P1 (`SPEC.md`, `t3/p1-economy-r1-onboarding`)의 블라인드 교차 리뷰 필수 수정 6건(8/10 이상 통과) 및 `main` 머지 완료 후 분기
+- **선행 조건**: P1 (`SPEC.md`, `t3/p1-economy-r1-onboarding`)의 블라인드 교차 리뷰 필수 수정 6건(80/100 이상 통과) 및 `main` 머지 완료 후 분기
 - **근거 문서**: `TEAM.md §6 #4`, `AGENTS.md`, `docs/youtube-500-success-analysis.md §3-④ · §5.1 · §5.2 · §5.4`, `docs/GDD.md §3 · §5 · §7 · §8`, `TODO.md (M2)`
 - **원칙**: 서버 권위 판정 · 모든 밸런스 수치는 `src/ReplicatedStorage/Shared/Config.lua` 단일 출처 · 심볼/프리셋 확률은 `SpinTable.lua` · 전투 제로섬 코인 경제 불변
 
@@ -19,7 +19,7 @@
 - 코스메틱 상점 · 시즌패스 유료 결제(`MarketplaceService`) · Robux 상품 (M3/M4)
 - 리더 미니맵 · 라운드별 히스토리 상세 요약 카드 · 추가 맵(캡슐 공장 / 네온 볼링장)
 - 4~5분 매치 시간 연장 또는 맵 크기 확대 (`TEAM.md §6` 금지 사항)
-- Open Cloud 퍼블리시 (블라인드 교차 리뷰 8/10 이상 + 사용자 승인 후 진행)
+- Open Cloud 퍼블리시 (블라인드 교차 리뷰 80/100 이상 + 사용자 승인 후 진행)
 
 ---
 

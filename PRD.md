@@ -143,9 +143,9 @@ inside each service (dead, stunned, spinning, gauge).
 
 ## 5. Acceptance checks
 
-- `tools/sim/run.py`: 96 checks over arena, coins, combat, spin distribution
-  (20k rolls per rank tier), reroll, settlement, results, restart, disconnect.
-- `tools/sim/run_client.py`: 31 checks over HUD layout at 390×844, 844×390, 360×640
+- `tools/sim/run.py`: headless server run over arena, coins, combat, slot rolls and
+  distribution (20k rolls per rank tier), reroll, settlement, results, restart, disconnect.
+- `tools/sim/run_client.py`: HUD layout at 390×844, 844×390, 360×640
   (on-screen, ≥44px touch targets, no overlap between buttons and panels).
 - `tools/build_rbxlx.py`: Rojo build + every script compared byte-for-byte.
 

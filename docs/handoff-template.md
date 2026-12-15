@@ -62,15 +62,17 @@ Gemini 4 Neon(오케스트레이터)이 Claude Code에 일을 넘길 때 쓰는 
 - [ ] `<모바일 390×844에서 겹침 없음 / 터치 영역 44px 이상>`
 - [ ] `<서버가 판정하고 클라이언트는 예측만 한다>`
 
-## 5. 필수 검증 (4종 전부)
+## 5. 필수 검증 (5종 전부)
 
 ```bash
-python3 tools/check_lua.py        # Luau 파싱 (17파일)
-python3 tools/sim/run.py          # 서버 시뮬 96검사
-python3 tools/sim/run_client.py   # 모바일 HUD 31검사
+python3 tools/check_lua.py        # Luau 파싱
+python3 tools/sim/run.py          # 서버 시뮬
+python3 tools/sim/run_client.py   # 모바일 HUD
 python3 tools/build_rbxlx.py      # Rojo 빌드 + 바이트 대조
+python3 tools/check_docs.py       # 문서 경로·검사 개수·채점 척도
 ```
 
+- 검사 개수는 **출력이 정본**이다. 이 지시서나 보고에 개수를 박지 않는다(박으면 `check_docs.py`가 어긋남을 잡는다).
 - 검사 수가 변하면 **왜 변했는지** 보고에 적는다(기능 추가로 늘어난 것은 정상, 줄어든 것은 설명 필요).
 - 실패 시 실패 출력 원문을 붙인다. 요약하지 않는다.
 - 새 규칙을 넣었으면 `tools/sim/scenario.lua`에 검사를 **추가**한다(기존 검사 수정 금지).
@@ -82,7 +84,7 @@ python3 tools/build_rbxlx.py      # Rojo 빌드 + 바이트 대조
 3. "list my open Roblox Studio windows"로 place 이름 확인.
 4. `<확인할 것: HUD 위치, 리엘 회전, 아레나 크기 등>`을 캡처해 보고에 첨부.
 
-검증 4종을 MCP 확인으로 대체하지 않는다.
+검증 5종을 MCP 확인으로 대체하지 않는다.
 
 ## 7. 교차 리뷰 체크리스트 (다른 스레드가 채점)
 
@@ -95,8 +97,9 @@ python3 tools/build_rbxlx.py      # Rojo 빌드 + 바이트 대조
 - [ ] 문구가 설명조·AI 티 없이 짧은가(영문 라벨 철자 포함)
 - [ ] 스펙에 없는 수치가 몰래 들어가지 않았는가
 - [ ] 검사 수가 줄지 않았는가
+- [ ] 문서에 검사 개수·없는 폴더 경로를 새로 박지 않았는가(`check_docs.py`)
 
-**점수**: `/10` · **8점 미만이면 머지 금지**. 사유는 `docs/review/<날짜>-<기능>.md`.
+**점수**: `/100` · **80점 미만이면 머지 금지**(GO = 80점↑·Critical 0·Major 0). 사유는 `docs/review/<날짜>-<기능>.md`.
 
 ## 8. 보고 형식
 
@@ -104,7 +107,7 @@ python3 tools/build_rbxlx.py      # Rojo 빌드 + 바이트 대조
 1. 결과: 완료 / 부분 완료 / 막힘
 2. 커밋: <hash> (branch)
 3. 변경 파일: <경로 — 한 줄 설명>
-4. 검증: check_lua OK(17) / run 96/96 / run_client 31/31 / build 바이트 일치
+4. 검증: 검사 5종 출력 그대로(check_lua / run / run_client / build / check_docs), 실패 0
 5. 스펙 대비 차이: <없음 또는 무엇을 왜 바꿨는지>
 6. 미해결·질문: <오케스트레이터가 결정할 것>
 ```
@@ -151,12 +154,13 @@ python3 tools/check_lua.py
 python3 tools/sim/run.py
 python3 tools/sim/run_client.py
 python3 tools/build_rbxlx.py
+python3 tools/check_docs.py
 
 ## 6. Studio MCP
 - <확인할 씬/UI 항목>
 
 ## 7. 리뷰
-- 3종(경제·상태 / 모바일 UI / AI 티) + 점수 8/10 이상
+- 3종(경제·상태 / 모바일 UI / AI 티) + 점수 80/100 이상
 
 ## 8. 보고
 - 결과·커밋·변경 파일·검증 출력·스펙 차이·질문

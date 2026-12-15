@@ -138,14 +138,14 @@
 
 ---
 
-## 6. 검증
+## 6. 검증 (2026-12-10 측정 — 정확한 수치는 명령 출력이 정본)
 
 | 검사 | 결과 |
 | --- | --- |
-| `python3 tools/check_lua.py` | 22 파일 파싱 OK |
-| `python3 tools/sim/run.py` | 67/67 (전장 구조 A7c·스폰 여유 A7d·라이팅 A7e 포함) |
-| `python3 tools/sim/run_client.py` | 95/95 (5개 뷰포트 × 상단바 인셋/화면 밖/겹침/44px/점프 자리) |
-| `python3 tools/build_rbxlx.py` | Rojo 빌드 + 스크립트 22개 검증 OK |
+| `python3 tools/check_lua.py` | 전 파일 파싱 OK |
+| `python3 tools/sim/run.py` | 전 검사 통과 (전장 구조 A7c·스폰 여유 A7d·라이팅 A7e 포함) |
+| `python3 tools/sim/run_client.py` | 전 검사 통과 (5개 뷰포트 × 상단바 인셋/화면 밖/겹침/44px/점프 자리) |
+| `python3 tools/build_rbxlx.py` | Rojo 빌드 + 스크립트 바이트 대조 OK |
 
 `client_check.lua`가 실제로 막는 것:
 - `U2b` 화면 밖 이탈 0 (실화면 결함 2의 재발 방지)

@@ -30,22 +30,30 @@ cosmetics, spectator voting, real art/audio.
 
 ```
 default.project.json          Rojo project
+PROJECT.md                    start here — six questions, taste, document index
+AGENTS.md · lessons.md        code rules · things not to do again
+decisions.md · glossary.md    decisions with rejected options · one-line terms
 src/ReplicatedStorage/Shared  Config (all balance numbers), SpinTable (symbols/weights)
 src/ServerScriptService       Main.server.lua + Server/ services
 src/StarterPlayer/...         ClientMain.client.lua + Controllers/ (HUD, input, reels, fx)
 docs/GDD.md                   design document this prototype follows
 docs/PUBLISH.md               build + Open Cloud publish steps
-tools/                        syntax check, Rojo build, headless simulators
+tools/                        syntax check, Rojo build, headless simulators, doc check
 ```
 
 ## Commands
 
 ```bash
 python3 tools/check_lua.py        # every .lua file parses
-python3 tools/sim/run.py          # headless server run: 96 checks (combat, coins, spin, rounds)
-python3 tools/sim/run_client.py   # HUD layout: 31 checks (3 viewports, overlap, touch size)
+python3 tools/sim/run.py          # headless server run (combat, coins, slots, rounds)
+python3 tools/sim/run_client.py   # HUD layout (viewports, overlap, touch size)
 python3 tools/build_rbxlx.py      # Rojo build -> build/slotbrawl.rbxl + script byte check
+python3 tools/check_docs.py       # docs: paths exist, check counts, one scoring scale
 ```
+
+Check counts are whatever the command prints — they are not repeated here, because
+they change whenever a check is added (`tools/check_docs.py` fails if a doc disagrees
+with the current output).
 
 Publishing (Open Cloud) is documented in `docs/PUBLISH.md`; credentials live in
 `.env.local`, which is never committed.
