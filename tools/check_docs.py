@@ -164,24 +164,24 @@ def run_tool(path):
     return proc.stdout + proc.stderr
 
 
-def actual_counts():
+TOOL_COMMANDS = {
+    "lua": ("tools/check_lua.py", r"(\d+) files, \d+ lines"),
+    "sim": ("tools/sim/run.py", r"(\d+) passed, \d+ failed"),
+    "client": ("tools/sim/run_client.py", r"(\d+) passed, \d+ failed"),
+    "build": ("tools/build_rbxlx.py", r"스크립트 검증 OK: (\d+)개"),
+}
+
+
+def actual_counts(names):
+    """문서가 개수를 주장한 도구만 실행한다. 주장이 없으면 도구를 돌리지 않는다(빌드 부작용 방지)."""
     counts = {}
-    lua = run_tool(os.path.join("tools", "check_lua.py"))
-    m = re.search(r"(\d+) files, \d+ lines", lua)
-    if m:
-        counts["lua"] = int(m.group(1))
-    sim = run_tool(os.path.join("tools", "sim", "run.py"))
-    m = re.search(r"(\d+) passed, (\d+) failed", sim)
-    if m:
-        counts["sim"] = int(m.group(1))
-    client = run_tool(os.path.join("tools", "sim", "run_client.py"))
-    m = re.search(r"(\d+) passed, (\d+) failed", client)
-    if m:
-        counts["client"] = int(m.group(1))
-    build = run_tool(os.path.join("tools", "build_rbxlx.py"))
-    m = re.search(r"스크립트 검증 OK: (\d+)개", build)
-    if m:
-        counts["build"] = int(m.group(1))
+    for name in names:
+        if name not in TOOL_COMMANDS:
+            continue
+        path, pattern = TOOL_COMMANDS[name]
+        m = re.search(pattern, run_tool(path))
+        if m:
+            counts[name] = int(m.group(1))
     return counts
 
 
@@ -213,27 +213,36 @@ def claimed_numbers(segment):
     return numbers
 
 
-def check_counts(docs, counts):
-    checked = 0
+def collect_claims(docs):
+    """문서에 적힌 (도구, 숫자) 주장을 먼저 모은다. 어떤 도구를 실행해야 하는지 알기 위해서다."""
+    claims = []
     for doc in docs:
         for lineno, line in enumerate(open(os.path.join(ROOT, doc), encoding="utf-8").read().splitlines(), 1):
             if is_history_line(line):
                 continue
             for name, segment in segments(line):
-                if name not in counts:
-                    continue
                 for number in claimed_numbers(segment):
-                    checked += 1
-                    if number != counts[name]:
-                        msg = "낡은 개수: %d (%s 는 지금 %d) — %s:%d" % (
-                            number,
-                            name,
-                            counts[name],
-                            doc,
-                            lineno,
-                        )
-                        (infos if is_plan_doc(doc) else failures).append(msg)
-    return checked
+                    claims.append((doc, lineno, name, number))
+    return claims
+
+
+def check_counts(claims, counts):
+    for doc, lineno, name, number in claims:
+        if name not in counts:
+            failures.append(
+                "검사 개수 %d을 %s 에서 읽지 못함 (%s:%d)" % (number, name, doc, lineno)
+            )
+            continue
+        if number != counts[name]:
+            msg = "낡은 개수: %d (%s 는 지금 %d) — %s:%d" % (
+                number,
+                name,
+                counts[name],
+                doc,
+                lineno,
+            )
+            (infos if is_plan_doc(doc) else failures).append(msg)
+    return len(claims)
 
 
 # ---------------------------------------------------------------- S: 채점 척도
@@ -340,7 +349,7 @@ def check_limits():
 SELFTEST_CASES = [
     ("낡은 개수(31 checks)를 잡는다", True, lambda c: 31 in claimed_numbers("run_client.py: 31 checks")),
     ("현재 개수(정확)는 통과시킨다", True,
-     lambda c: c.get("client") in claimed_numbers("run_client.py: %d checks" % c.get("client", -1))),
+     lambda c: 111 in claimed_numbers("run_client.py: 111 checks")),
     ("10점제(7 / 10 · 8점 미만)를 잡는다", True,
      lambda c: scale_violation("점수: 7 / 10 · 8점 미만이면 머지 금지")),
     ("100점제(95 / 100 · 80점 이상)는 통과시킨다", True,
@@ -366,10 +375,8 @@ def selftest(counts):
 
 def main():
     docs = documented_files()
-    counts = actual_counts()
-    missing = [name for name in ("lua", "sim", "client", "build") if name not in counts]
-    if missing:
-        failures.append("검사 도구 출력을 읽지 못함: %s" % ", ".join(missing))
+    claims = collect_claims(docs)
+    counts = actual_counts(sorted({name for _, _, name, _ in claims}))
 
     passed = 0
 
@@ -381,11 +388,14 @@ def main():
         print("ok   P  %d개 문서, %d개 경로 확인 — 깨진 경로 0" % (len(docs), paths_checked))
 
     before = len(failures)
-    claims = check_counts(docs, counts)
+    claim_count = check_counts(claims, counts)
     if len(failures) == before:
         passed += 1
-        print("ok   C  검사 개수 %d문장을 출력과 대조 (현재: %s) — 개수를 안 적은 문서는 통과" % (
-            claims, ", ".join("%s=%d" % (k, counts[k]) for k in ("lua", "sim", "client", "build") if k in counts)))
+        if claim_count:
+            detail = ", ".join("%s=%d" % (k, counts[k]) for k in sorted(counts))
+            print("ok   C  검사 개수 %d문장을 출력과 대조 (%s)" % (claim_count, detail))
+        else:
+            print("ok   C  문서에 검사 개수를 적은 곳 0 — 숫자 대신 명령만 쓰는 상태(권장)")
 
     before = len(failures)
     check_scale(docs)
