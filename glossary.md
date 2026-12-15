@@ -14,7 +14,8 @@
 | 롤 | 30초마다 3슬롯이 자동으로 돌아 능력 3칸을 채우는 것. 결과는 서버가 정한다 | `src/ServerScriptService/Server/SlotService.lua` |
 | 롤 페어 / 트리플 | 같은 키트가 2칸(페어)·3칸(트리플) 나온 상태. 페어·트리플에 시너지 배수를 준다 | `Config.lua`의 시너지 항목(배수 적용은 미구현) |
 | 스타터 보너스 | 첫 롤을 페어로 고정해 주는 초반 보정(라벨은 `STARTER BONUS`) | 미구현 — 카드 ② |
-| 잠금(시프트락) | 3번 슬롯을 다음 롤까지 잠가 두는 기능. 아이콘 18px + 히트박스 36px | `src/StarterPlayer/StarterPlayerScripts/Controllers/Hud.lua` |
+| 슬롯 잠금 | 3번 슬롯 1칸을 다음 자동 롤까지 그대로 유지하는 기능. 아이콘 18px + 히트박스 36px | `src/StarterPlayer/StarterPlayerScripts/Controllers/Hud.lua` |
+| 시프트락 | 카메라를 캐릭터 뒤에 고정해 조준을 돕는 조작(PC Shift, 모바일 버튼). 슬롯 잠금과 다른 기능 | 미구현 — 카드 ⑥ |
 | 선입력 버퍼 | 후딜 중에 누른 입력을 잠깐 저장해 두었다가 다음 동작으로 이어 주는 장치. 스턴에 들어가면 비운다 | 미구현 — 카드 ④ |
 | 어시스트 | 처치를 도운 사람에게도 코인·기록을 나눠 주는 규칙(합의 60/40) | `Config.FFA.KoAssistWindow` — 판정만 있고 분배는 미구현 |
 | 각성 | 궁극기를 쓴 뒤 일정 시간 강화 상태(추가 피해·이동). 지속 시간은 `Config.Awaken` | `src/ReplicatedStorage/Shared/Config.lua` |
